@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components import websocket_api
@@ -9,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 import voluptuous as vol
 
 from .calculations import (
+    build_plant_analytics,
     compute_harvest_metrics,
     is_timestamp_in_future,
     is_timestamp_near_now,
@@ -119,6 +121,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_upsert_fertigation_schedule,
         ws_delete_fertigation_schedule,
         ws_run_fertigation_shot,
+        ws_plant_analytics,
     ]
     for cmd in commands:
         websocket_api.async_register_command(hass, cmd)
@@ -2316,3 +2319,37 @@ async def ws_run_fertigation_shot(
         connection.send_error(msg["id"], "fertigation_failed", str(err))
         return
     connection.send_result(msg["id"], result)
+
+
+# ------------------------------------------------------------------
+# Plant Charts & Analytics WS command (Issue #8)
+# ------------------------------------------------------------------
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/analytics/plant",
+        vol.Required("plant_id"): str,
+        vol.Optional("days"): vol.Any(vol.Coerce(int), None),
+    }
+)
+@websocket_api.async_response
+async def ws_plant_analytics(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return chronological height, pH, EC, watering volume & stage marker series."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    days = msg.get("days")
+    since_iso = (
+        (datetime.now(UTC) - timedelta(days=int(days))).replace(microsecond=0).isoformat()
+        if days and int(days) > 0
+        else None
+    )
+    inputs = await coordinator.db.async_get_plant_analytics_inputs(
+        msg["plant_id"], since_iso=since_iso
+    )
+    analytics = build_plant_analytics(inputs["logs"], inputs["stage_history"])
+    connection.send_result(msg["id"], analytics)

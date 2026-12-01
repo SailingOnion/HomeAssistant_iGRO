@@ -18,7 +18,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=0.8.0";
+} from "./api.js?v=0.9.0";
+import { renderLineChartSvg } from "./charts.js?v=0.9.0";
 
 function entityOptionsHtml(entities = [], selected = "", placeholder = "None") {
   const opts = [`<option value="">${escapeHtml(placeholder)}</option>`];
@@ -2240,6 +2241,125 @@ export function renderBatchMoveModal({ label }, state) {
             <button type="submit" class="btn btn-primary">⛺ Move Plants</button>
           </div>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderEnvClimateHistoryModal({ env, rangeHours = 24, loading = false, error = null, history = null, unit = "°C" }) {
+  const isF = Boolean(unit && unit.toUpperCase().includes("F"));
+  const convTemp = (c) => (c === null || c === undefined ? null : isF ? Math.round(((c * 9) / 5 + 32) * 10) / 10 : c);
+  const tempTargetMin = convTemp(env.target_temp_min_c);
+  const tempTargetMax = convTemp(env.target_temp_max_c);
+  const vpdStats = history?.vpdStats || {};
+  const tempStats = history?.tempStats || {};
+  const humStats = history?.humStats || {};
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:880px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">📈 Climate History — ⛺ ${escapeHtml(env.name)}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <div class="modal-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="nav-tabs">
+              ${[
+                [24, "24 Hours"],
+                [168, "7 Days"],
+                [720, "30 Days"],
+              ]
+                .map(
+                  ([hrs, lbl]) =>
+                    `<button type="button" class="nav-tab ${rangeHours === hrs ? "active" : ""}" data-env-hist-range="${hrs}">${lbl}</button>`
+                )
+                .join("")}
+            </div>
+            <span style="font-size:12px;color:var(--igro-text-muted);">
+              Target VPD: <strong>${env.effective_vpd_min ?? "—"}–${env.effective_vpd_max ?? "—"} kPa</strong>
+            </span>
+          </div>
+
+          ${
+            loading
+              ? `<div class="chart-empty" style="margin-top:12px;">⏳ Loading Home Assistant recorder history...</div>`
+              : error
+              ? `<div class="chart-empty" style="margin-top:12px;color:var(--igro-danger);">⚠️ ${escapeHtml(error)}</div>`
+              : `
+            <div class="stat-chips" style="grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));margin-top:10px;">
+              <div class="stat-chip">
+                <div class="stat-chip-label">Optimal VPD Time</div>
+                <div class="stat-chip-val" style="color:${(vpdStats.optimalPct ?? 0) >= 80 ? "var(--igro-accent)" : (vpdStats.optimalPct ?? 0) >= 50 ? "var(--igro-warn)" : "var(--igro-danger)"};">
+                  ${vpdStats.optimalPct !== null && vpdStats.optimalPct !== undefined ? `${vpdStats.optimalPct}%` : "—"}
+                </div>
+              </div>
+              <div class="stat-chip">
+                <div class="stat-chip-label">VPD Avg (Min–Max)</div>
+                <div class="stat-chip-val">${vpdStats.avg ?? "—"} kPa</div>
+                <div style="font-size:10px;color:var(--igro-text-muted);">${vpdStats.min ?? "—"}–${vpdStats.max ?? "—"}</div>
+              </div>
+              <div class="stat-chip">
+                <div class="stat-chip-label">Temp Avg (${escapeHtml(unit)})</div>
+                <div class="stat-chip-val">${tempStats.avg ?? "—"}${tempStats.avg !== null && tempStats.avg !== undefined ? escapeHtml(unit) : ""}</div>
+                <div style="font-size:10px;color:var(--igro-text-muted);">${tempStats.min ?? "—"}–${tempStats.max ?? "—"}</div>
+              </div>
+              <div class="stat-chip">
+                <div class="stat-chip-label">Humidity Avg</div>
+                <div class="stat-chip-val">${humStats.avg !== null && humStats.avg !== undefined ? `${humStats.avg}%` : "—"}</div>
+                <div style="font-size:10px;color:var(--igro-text-muted);">${humStats.min ?? "—"}–${humStats.max ?? "—"}%</div>
+              </div>
+            </div>
+
+            <div class="chart-card" style="margin-top:12px;">
+              <div class="chart-header">
+                <h4 class="chart-title">🌿 Leaf VPD (kPa)</h4>
+                ${vpdStats.optimalPct !== null && vpdStats.optimalPct !== undefined ? `<span class="badge ${vpdStats.optimalPct >= 80 ? "badge-ok" : "badge-warn"}">${vpdStats.optimalPct}% optimal</span>` : ""}
+              </div>
+              ${renderLineChartSvg({
+                series: [{ label: "Leaf VPD", color: "#16a34a", points: history?.vpdPoints || [] }],
+                yUnit: "kPa",
+                targetMin: env.effective_vpd_min,
+                targetMax: env.effective_vpd_max,
+                height: 200,
+                emptyMessage: "No VPD history found. Ensure Temperature & Humidity sensors are linked and recorded in HA.",
+              })}
+            </div>
+
+            <div class="charts-grid" style="margin-top:12px;">
+              <div class="chart-card">
+                <div class="chart-header">
+                  <h4 class="chart-title">🌡 Temperature (${escapeHtml(unit)})</h4>
+                </div>
+                ${renderLineChartSvg({
+                  series: [{ label: `Temp (${unit})`, color: "#f59e0b", points: history?.tempPoints || [] }],
+                  yUnit: unit,
+                  targetMin: tempTargetMin,
+                  targetMax: tempTargetMax,
+                  height: 190,
+                  emptyMessage: "No temperature sensor history recorded in this window.",
+                })}
+              </div>
+              <div class="chart-card">
+                <div class="chart-header">
+                  <h4 class="chart-title">💧 Relative Humidity (%)</h4>
+                </div>
+                ${renderLineChartSvg({
+                  series: [{ label: "Humidity", color: "#0ea5e9", points: history?.humPoints || [] }],
+                  yUnit: "%",
+                  targetMin: env.target_humidity_min,
+                  targetMax: env.target_humidity_max,
+                  height: 190,
+                  emptyMessage: "No humidity sensor history recorded in this window.",
+                })}
+              </div>
+            </div>
+          `
+          }
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" data-close-modal="1">Close</button>
+        </div>
       </div>
     </div>
   `;

@@ -23,7 +23,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=0.8.0";
+} from "./api.js?v=0.9.0";
+import {
+  computeLeafVpdHistory,
+  computeOptimalRangeStats,
+  parseHaHistorySeries,
+  renderBarChartSvg,
+  renderLineChartSvg,
+} from "./charts.js?v=0.9.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -32,6 +39,7 @@ import {
   renderCrossModal,
   renderCuringLogModal,
   renderDosingChannelModal,
+  renderEnvClimateHistoryModal,
   renderEnvironmentModal,
   renderFertigationModal,
   renderGrowCycleModal,
@@ -52,8 +60,8 @@ import {
   renderScaledMixHtml,
   renderStageHistoryModal,
   renderStageModal,
-} from "./modals.js?v=0.8.0";
-import { PANEL_STYLES } from "./styles.js?v=0.8.0";
+} from "./modals.js?v=0.9.0";
+import { PANEL_STYLES } from "./styles.js?v=0.9.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -126,6 +134,9 @@ class IGroPanel extends HTMLElement {
     this._galleryPhotos = [];
     this._plantLogs = [];
     this._plantPhotos = [];
+    this._plantAnalytics = null;
+    this._chartDays = null;
+    this._heightUnit = "cm";
 
     this._modal = null; // { type: 'plant'|'env'|'log'|'photo'|'lightbox', data: ... }
     this._toast = null;
@@ -249,12 +260,102 @@ class IGroPanel extends HTMLElement {
   }
 
   async _loadPlantDetails(plantId) {
-    const [logsRes, photosRes] = await Promise.all([
+    const [logsRes, photosRes, analyticsRes] = await Promise.all([
       this._api.listLogs({ plant_id: plantId, limit: 150 }),
       this._api.listPhotos({ plant_id: plantId, limit: 150 }),
+      this._api.getPlantAnalytics(plantId, this._chartDays).catch(() => null),
     ]);
     this._plantLogs = logsRes.logs || [];
     this._plantPhotos = photosRes.photos || [];
+    this._plantAnalytics = analyticsRes;
+  }
+
+  async _openEnvClimateHistory(env, rangeHours = 24) {
+    const unit = this._state.meta?.temperature_unit || "°C";
+    this._modal = {
+      type: "env_history",
+      data: { env, rangeHours, loading: true, error: null, history: null, unit },
+    };
+    this._render();
+
+    const entityIds = [env.temp_entity_id, env.humidity_entity_id, env.vpd_entity_id].filter(Boolean);
+    if (!entityIds.length) {
+      this._modal.data = {
+        ...this._modal.data,
+        loading: false,
+        error: "Link Temperature & Humidity sensors on this environment to view climate history.",
+      };
+      this._render();
+      return;
+    }
+
+    try {
+      const raw = await this._api.getHaHistory(entityIds, rangeHours);
+      const isDisplayF = Boolean(unit && unit.toUpperCase().includes("F"));
+      const srcIsF = Boolean(env.temperature_unit && env.temperature_unit.toUpperCase().includes("F"));
+      const toC = (v) => (srcIsF ? ((v - 32) * 5) / 9 : v);
+      const toDisplay = (c) => (isDisplayF ? (c * 9) / 5 + 32 : c);
+
+      const tempCPoints = env.temp_entity_id
+        ? parseHaHistorySeries(raw?.[env.temp_entity_id] || [], { transformVal: toC })
+        : [];
+      const tempPoints = tempCPoints.map((p) => ({
+        tsMs: p.tsMs,
+        val: Math.round(toDisplay(p.val) * 10) / 10,
+      }));
+      const humPoints = env.humidity_entity_id
+        ? parseHaHistorySeries(raw?.[env.humidity_entity_id] || [])
+        : [];
+      let vpdPoints = env.vpd_entity_id
+        ? parseHaHistorySeries(raw?.[env.vpd_entity_id] || [])
+        : [];
+      if (!vpdPoints.length && tempCPoints.length && humPoints.length) {
+        vpdPoints = computeLeafVpdHistory(
+          tempCPoints,
+          humPoints,
+          env.leaf_temp_offset_c ?? -2.0
+        );
+      }
+
+      const vpdStats = computeOptimalRangeStats(
+        vpdPoints,
+        env.effective_vpd_min,
+        env.effective_vpd_max
+      );
+      const tempStats = computeOptimalRangeStats(
+        tempPoints,
+        env.target_temp_min_c !== null && env.target_temp_min_c !== undefined
+          ? toDisplay(env.target_temp_min_c)
+          : null,
+        env.target_temp_max_c !== null && env.target_temp_max_c !== undefined
+          ? toDisplay(env.target_temp_max_c)
+          : null
+      );
+      const humStats = computeOptimalRangeStats(
+        humPoints,
+        env.target_humidity_min,
+        env.target_humidity_max
+      );
+
+      if (this._modal?.type === "env_history" && this._modal.data?.env?.id === env.id) {
+        this._modal.data = {
+          ...this._modal.data,
+          loading: false,
+          error: null,
+          history: { vpdPoints, tempPoints, humPoints, vpdStats, tempStats, humStats },
+        };
+        this._render();
+      }
+    } catch (err) {
+      if (this._modal?.type === "env_history") {
+        this._modal.data = {
+          ...this._modal.data,
+          loading: false,
+          error: `Could not fetch HA recorder history: ${err.message || err}`,
+        };
+        this._render();
+      }
+    }
   }
 
   async _openPlantDetail(plantId) {
@@ -352,6 +453,8 @@ class IGroPanel extends HTMLElement {
         modalHtml = renderBatchStageModal(this._modal.data, this._state);
       } else if (this._modal.type === "batch_move") {
         modalHtml = renderBatchMoveModal(this._modal.data, this._state);
+      } else if (this._modal.type === "env_history") {
+        modalHtml = renderEnvClimateHistoryModal(this._modal.data);
       } else if (this._modal.type === "confirm") {
         modalHtml = renderConfirmModal(this._modal.data);
       }
@@ -622,6 +725,8 @@ class IGroPanel extends HTMLElement {
       subHtml = this._plantLogs.length
         ? `<div class="timeline">${this._plantLogs.map((l) => this._renderLogItem(l, unit, true)).join("")}</div>`
         : `<div class="empty-state"><p>No logs for ${escapeHtml(plant.name)} yet. Use the quick action buttons above!</p></div>`;
+    } else if (this._plantSubTab === "charts") {
+      subHtml = this._renderPlantCharts(plant);
     } else if (this._plantSubTab === "photos") {
       subHtml = this._plantPhotos.length
         ? `<div class="photo-grid">${this._plantPhotos.map((ph) => this._renderPhotoCard(ph)).join("")}</div>`
@@ -929,11 +1034,155 @@ class IGroPanel extends HTMLElement {
       ${schedBannerHtml}
       <div class="nav-tabs" style="margin-bottom:14px;">
         <button class="nav-tab ${this._plantSubTab === "journal" ? "active" : ""}" data-plant-subtab="journal">📓 Journal (${this._plantLogs.length})</button>
+        <button class="nav-tab ${this._plantSubTab === "charts" ? "active" : ""}" data-plant-subtab="charts">📈 Charts</button>
         <button class="nav-tab ${this._plantSubTab === "photos" ? "active" : ""}" data-plant-subtab="photos">📷 Photos (${this._plantPhotos.length})</button>
         <button class="nav-tab ${this._plantSubTab === "history" ? "active" : ""}" data-plant-subtab="history">📅 Stage History</button>
         <button class="nav-tab ${this._plantSubTab === "harvest" ? "active" : ""}" data-plant-subtab="harvest">🌾 Harvest & Cure${plant.harvest?.dry_weight_g ? ` (${plant.harvest.dry_weight_g}g)` : ""}</button>
       </div>
       ${subHtml}
+    `;
+  }
+
+  _renderPlantCharts(plant) {
+    const a = this._plantAnalytics;
+    if (!a) {
+      return `<div class="empty-state"><p>Loading charts for ${escapeHtml(plant.name)}...</p></div>`;
+    }
+    const sm = a.summary || {};
+    const markers = a.stage_markers || [];
+    const useInches = this._heightUnit === "in";
+
+    const heightPts = (a.height || []).map((p) => ({
+      tsMs: new Date(p.ts).getTime(),
+      val: useInches ? p.in : p.cm,
+    }));
+    const inPhPts = (a.ph || [])
+      .filter((p) => p.input_ph !== null && p.input_ph !== undefined)
+      .map((p) => ({ tsMs: new Date(p.ts).getTime(), val: p.input_ph }));
+    const outPhPts = (a.ph || [])
+      .filter((p) => p.runoff_ph !== null && p.runoff_ph !== undefined)
+      .map((p) => ({ tsMs: new Date(p.ts).getTime(), val: p.runoff_ph }));
+    const inEcPts = (a.ec || [])
+      .filter((p) => p.input_ec !== null && p.input_ec !== undefined)
+      .map((p) => ({ tsMs: new Date(p.ts).getTime(), val: p.input_ec }));
+    const outEcPts = (a.ec || [])
+      .filter((p) => p.runoff_ec !== null && p.runoff_ec !== undefined)
+      .map((p) => ({ tsMs: new Date(p.ts).getTime(), val: p.runoff_ec }));
+    const waterPts = (a.water_volume || []).map((w) => ({
+      tsMs: new Date(w.ts).getTime(),
+      val: w.volume_ml,
+      logType: w.log_type,
+    }));
+
+    const ecDelta =
+      sm.avg_runoff_ec !== null && sm.avg_runoff_ec !== undefined &&
+      sm.avg_input_ec !== null && sm.avg_input_ec !== undefined
+        ? Math.round((sm.avg_runoff_ec - sm.avg_input_ec) * 100) / 100
+        : null;
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <div class="nav-tabs">
+          ${[
+            [null, "All Time"],
+            [30, "30 Days"],
+            [14, "14 Days"],
+            [7, "7 Days"],
+          ]
+            .map(
+              ([d, lbl]) =>
+                `<button class="nav-tab ${this._chartDays === d ? "active" : ""}" data-chart-days="${d ?? ""}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <span style="font-size:12px;color:var(--igro-text-muted);">Height Unit:</span>
+          <button class="btn btn-sm ${!useInches ? "btn-primary" : ""}" data-height-unit="cm">cm</button>
+          <button class="btn btn-sm ${useInches ? "btn-primary" : ""}" data-height-unit="in">in</button>
+        </div>
+      </div>
+
+      <div class="stat-chips" style="grid-template-columns:repeat(auto-fit, minmax(135px, 1fr));margin-bottom:16px;">
+        <div class="stat-chip">
+          <div class="stat-chip-label">Growth Rate</div>
+          <div class="stat-chip-val">${sm.growth_rate_cm_day !== null && sm.growth_rate_cm_day !== undefined ? `${useInches ? (sm.growth_rate_cm_day / 2.54).toFixed(2) : sm.growth_rate_cm_day} ${this._heightUnit}/d` : "—"}</div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-chip-label">Avg Input / Runoff pH</div>
+          <div class="stat-chip-val">${sm.avg_input_ph ?? "—"} / ${sm.avg_runoff_ph ?? "—"}</div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-chip-label">Avg Input / Runoff EC</div>
+          <div class="stat-chip-val">${sm.avg_input_ec ?? "—"} / ${sm.avg_runoff_ec ?? "—"}</div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-chip-label">Watering Frequency</div>
+          <div class="stat-chip-val">${sm.avg_water_interval_days !== null && sm.avg_water_interval_days !== undefined ? `Every ${sm.avg_water_interval_days}d` : "—"}</div>
+          <div style="font-size:10px;color:var(--igro-text-muted);">${sm.watering_count ?? 0} logs · ${((sm.total_water_ml || 0) / 1000).toFixed(1)}L total</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4 class="chart-title">📏 Plant Height (${this._heightUnit})</h4>
+            ${sm.latest_height_cm !== null && sm.latest_height_cm !== undefined ? `<span class="badge badge-info">Latest: ${useInches ? (sm.latest_height_cm / 2.54).toFixed(1) : sm.latest_height_cm} ${this._heightUnit}</span>` : ""}
+          </div>
+          ${renderLineChartSvg({
+            series: [{ label: `Height (${this._heightUnit})`, color: "#8b5cf6", points: heightPts }],
+            yUnit: this._heightUnit,
+            stageMarkers: markers,
+            emptyMessage: "Log height measurements via 📏 Measure to chart growth rate.",
+          })}
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4 class="chart-title">🧪 Input vs. Runoff pH</h4>
+            ${sm.avg_input_ph !== null && sm.avg_input_ph !== undefined ? `<span class="badge badge-ok">Avg ${sm.avg_input_ph}</span>` : ""}
+          </div>
+          ${renderLineChartSvg({
+            series: [
+              { label: "Input pH", color: "#10b981", points: inPhPts },
+              { label: "Runoff pH", color: "#f59e0b", dashed: true, points: outPhPts },
+            ],
+            yUnit: "pH",
+            targetMin: 5.8,
+            targetMax: 6.5,
+            stageMarkers: markers,
+            emptyMessage: "Log pH readings during watering/feeding to track root-zone pH drift.",
+          })}
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4 class="chart-title">⚡ Input vs. Runoff EC (mS/cm)</h4>
+            ${ecDelta !== null ? `<span class="badge ${Math.abs(ecDelta) > 0.4 ? "badge-warn" : "badge-ok"}">Runoff Δ ${ecDelta >= 0 ? "+" : ""}${ecDelta}</span>` : ""}
+          </div>
+          ${renderLineChartSvg({
+            series: [
+              { label: "Input EC", color: "#0ea5e9", points: inEcPts },
+              { label: "Runoff EC", color: "#ef4444", dashed: true, points: outEcPts },
+            ],
+            yUnit: "mS/cm",
+            stageMarkers: markers,
+            emptyMessage: "Log EC readings to monitor feeding strength and salt buildup.",
+          })}
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4 class="chart-title">💧 Watering &amp; Feeding Volume (mL)</h4>
+            ${sm.avg_water_ml !== null && sm.avg_water_ml !== undefined ? `<span class="badge badge-muted">Avg ${sm.avg_water_ml} mL/shot</span>` : ""}
+          </div>
+          ${renderBarChartSvg({
+            points: waterPts,
+            yUnit: "mL",
+            stageMarkers: markers,
+            emptyMessage: "Log water volumes (mL) to view watering volume & frequency history.",
+          })}
+        </div>
+      </div>
     `;
   }
 
@@ -953,6 +1202,7 @@ class IGroPanel extends HTMLElement {
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
               ${vpdBadgeHtml(env)}
+              <button class="btn btn-sm" data-env-history="${escapeHtml(env.id)}" title="Climate history charts (24h / 7d / 30d)">📈 History</button>
               <button class="btn btn-sm" data-edit-env="${escapeHtml(env.id)}" title="Edit environment">✏️ Edit</button>
               ${!compact ? `<button class="btn btn-sm btn-danger" data-delete-env="${escapeHtml(env.id)}" title="Delete environment">🗑</button>` : ""}
             </div>
@@ -3295,6 +3545,43 @@ class IGroPanel extends HTMLElement {
             defaultStage: "flowering",
           },
         };
+        this._render();
+      });
+    });
+
+    // Charts & Climate History handlers (Issue #8)
+    root.querySelectorAll("[data-env-history]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const env = (this._state.environments || []).find((x) => x.id === el.dataset.envHistory);
+        if (env) this._openEnvClimateHistory(env, 24);
+      });
+    });
+
+    root.querySelectorAll("[data-env-hist-range]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const hrs = parseInt(el.dataset.envHistRange, 10) || 24;
+        const env = this._modal?.data?.env;
+        if (env) this._openEnvClimateHistory(env, hrs);
+      });
+    });
+
+    root.querySelectorAll("[data-chart-days]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const raw = el.dataset.chartDays;
+        this._chartDays = raw ? parseInt(raw, 10) : null;
+        if (this._selectedPlantId) {
+          this._plantAnalytics = await this._api
+            .getPlantAnalytics(this._selectedPlantId, this._chartDays)
+            .catch(() => null);
+        }
+        this._render();
+      });
+    });
+
+    root.querySelectorAll("[data-height-unit]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._heightUnit = el.dataset.heightUnit === "in" ? "in" : "cm";
         this._render();
       });
     });
