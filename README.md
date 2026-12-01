@@ -1,10 +1,10 @@
 # 🌱 iGro — Plant Grow Cycle Manager for Home Assistant
 
-**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, breeding, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time VPD calculations from your existing sensors, reusable nutrient presets, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
+**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
 
 ---
 
-## ✨ Features (`v0.7.0`)
+## ✨ Features (`v1.0.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -12,6 +12,25 @@
 - Automatic **Total Grow Days**, **Stage Days**, **Stage Week**, and editable chronological **Stage History** timeline.
 - **Retrospective & Ahead-of-Time Stage Scheduling**: Backdate past stage transitions (auto re-chains stage history) or schedule future transitions (e.g., flip to Flowering next Monday) with optional automatic application.
 - Interactive stage progress stepper with themed native iGro modals (`Escape` to close, zero browser popups) + native Home Assistant `select` entity and automation services.
+
+### ☑️ Batch Actions & Whole-Tent Operations
+- **Multi-Plant Selection Mode**: Toggle `☑️ Select` in the Plants view to bulk-log watering, feeding, training, defoliation, or flushes, bulk-transition stages (immediate, backdated, or scheduled ahead), or bulk-move plants between tents.
+- **Whole-Tent Quick Actions**: Run **📓 Batch Log** or **🔄 Flip Stage** for every active plant in a tent directly from any Environment card.
+- **Smart Volume Splitting**: Optional **"Split total volume evenly across N plants"** toggle automatically divides a mixed reservoir/bucket volume per plant and rescales nutrient totals cleanly.
+- Native HA batch automation services (`igro.batch_log_action` and `igro.batch_set_stage`) accepting plant names/IDs or a target environment.
+
+### 📈 Charts & Analytics (Zero-Dependency SVG)
+- **Plant Detail `📈 Charts` Sub-Tab**: Interactive hover-tooltip SVG graphs with configurable time windows (`14D`, `30D`, `90D`, `All`) and dashed vertical **Stage Boundary Markers** (`Veg → Flower`, etc.):
+  - **Growth Height** (`cm` / `in` toggle) with average daily stretch/growth rate (`cm/day`).
+  - **Input vs. Runoff pH** & **Input vs. Runoff EC (`mS/cm`)** dual-series comparison with average KPIs.
+  - **Watering & Feeding Volume (`mL`)** bar chart with total volume and average watering interval.
+- **Environment `📈 History` Modal**: Pulls live Home Assistant recorder history (`24h`, `7d`, `30d`) to chart **Leaf VPD (kPa)**, **Temperature**, and **Relative Humidity** with shaded optimal target bands and time-weighted **`% Time in Optimal VPD`** stats.
+
+### 🌰 Seedbank / Genetics Vault & Clone Lineage Tree
+- **Seedbank Inventory (`🌰 Vault` Tab)**: Catalog purchased or self-bred seed packs with breeder, seed type (`Feminized`, `Regular`, `Autoflower`, `Fast Version`, `CBD`, `Landrace`), filial generation (`F1`–`F4`, `S1`, `BX1`, etc.), expected flowering days, fridge/storage location, lineage summary, and visual stock gauges (`In Stock` / `Low Stock` / `Empty`).
+- **One-Click `🌱 Pop Seeds`**: Decrements pack stock, updates cumulative **Germination Success Rate %**, and automatically spawns linked Plant cards inheriting strain, breeder, lineage, and expected flower days.
+- **Mother Plants & Multi-Generation Cloning**: Flag keeper plants as `👑 Mother Plants`, take **G1 / G2 / ... Clones** in bulk (`🌿 Take Clones`), and track clone rooting status (`Rooting in Dome` / `Rooted` / `Failed`), **Rooting Strike Rate %**, and **Avg Rooting Days**.
+- **Interactive `🌳 Clone Lineage Tree`**: Visual recursive tree connecting **🌰 Seed Packs → 🪴 Seed Plants / 👑 Mothers → 🌿 G1 → 🌿 G2 Clones** with stage, rooting, dry yield, and keeper badges, plus one-click navigation or fresh cut creation.
 
 ### ⛺ Environments & Live VPD Monitoring
 - Create grow tents, rooms, cabinets, greenhouses, or drying tents with optional **Light Wattage (W)** for automatic **g/W** yield efficiency calculations.
@@ -119,7 +138,9 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 
 ### Services
 - `igro.log_action` — Record or schedule a Grow Journal entry (with optional Nutrient Preset auto-scaling)
+- `igro.batch_log_action` — Bulk-log an action across multiple plants or a whole environment (with optional volume splitting)
 - `igro.set_stage` / `igro.advance_stage` — Move a plant's growth stage (now, backdated, or scheduled ahead)
+- `igro.batch_set_stage` — Flip multiple plants or an entire tent to a target growth stage (immediate, backdated, or scheduled)
 - `igro.capture_photo` — Capture a snapshot from a Home Assistant camera into the Photo Journal
 - `igro.create_plant` — Create a new plant programmatically
 - `igro.record_harvest` — Record wet/dry/trim weights, rating, keeper status, and tasting notes
@@ -195,10 +216,7 @@ action:
 
 ---
 
-## 🗺️ Upcoming Roadmap
-- **Seedbank / Genetics Vault & Clone Lineage Tree (#13)**: Full seed pack inventory, germination rate tracking, and mother → clone lineage trees (extends the minted `seed_batches` from Breeding).
-- **Charts & Analytics (#8)**: Interactive height, pH/EC, runoff, and VPD trend graphs.
-- **Batch Actions (#9)**: Multi-plant and whole-tent bulk watering/feeding/training logging.
+## 🗺️ Post-v1.0.0 Roadmap
 - **Lighting & DLI / PPFD Tracking (#4)**: Photoperiod schedules, canopy PPFD sensors, and daily light integral targets.
 - **Closed-Loop Climate Control & ESPHome MIMO Sync (#5, #6)**: Stage-aware climate setpoints driving exhaust, humidifiers, heaters, and light dimming.
 - **Grow Energy & Cost-Per-Gram Tracking (#12)**: Track kWh power usage, utility cost, and total cost per dry gram harvested.
