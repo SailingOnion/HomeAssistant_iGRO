@@ -31,7 +31,7 @@ from .const import (
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def utc_now_iso() -> str:
@@ -331,7 +331,12 @@ class IGroDatabase:
                     breeder TEXT,
                     generation TEXT,
                     seed_type TEXT NOT NULL DEFAULT 'regular',
+                    pack_size INTEGER,
                     seed_count INTEGER NOT NULL DEFAULT 0,
+                    expected_flower_days INTEGER,
+                    germinated_attempted INTEGER NOT NULL DEFAULT 0,
+                    germinated_succeeded INTEGER NOT NULL DEFAULT 0,
+                    purchased_at TEXT,
                     breeding_cross_id TEXT,
                     mother_name TEXT,
                     father_name TEXT,
@@ -584,6 +589,41 @@ class IGroDatabase:
                 conn.execute("ALTER TABLE plants ADD COLUMN grow_cycle_id TEXT")
             if "breeding_cross_id" not in plant_cols:
                 conn.execute("ALTER TABLE plants ADD COLUMN breeding_cross_id TEXT")
+            if "seed_batch_id" not in plant_cols:
+                conn.execute("ALTER TABLE plants ADD COLUMN seed_batch_id TEXT")
+            if "mother_plant_id" not in plant_cols:
+                conn.execute("ALTER TABLE plants ADD COLUMN mother_plant_id TEXT")
+            if "is_mother" not in plant_cols:
+                conn.execute(
+                    "ALTER TABLE plants ADD COLUMN is_mother INTEGER NOT NULL DEFAULT 0"
+                )
+            if "clone_generation" not in plant_cols:
+                conn.execute("ALTER TABLE plants ADD COLUMN clone_generation INTEGER")
+            if "rooting_days" not in plant_cols:
+                conn.execute("ALTER TABLE plants ADD COLUMN rooting_days INTEGER")
+            if "clone_rooted" not in plant_cols:
+                conn.execute("ALTER TABLE plants ADD COLUMN clone_rooted INTEGER")
+
+            seed_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(seed_batches)").fetchall()
+            }
+            if "pack_size" not in seed_cols:
+                conn.execute("ALTER TABLE seed_batches ADD COLUMN pack_size INTEGER")
+            if "expected_flower_days" not in seed_cols:
+                conn.execute(
+                    "ALTER TABLE seed_batches ADD COLUMN expected_flower_days INTEGER"
+                )
+            if "germinated_attempted" not in seed_cols:
+                conn.execute(
+                    "ALTER TABLE seed_batches ADD COLUMN germinated_attempted INTEGER NOT NULL DEFAULT 0"
+                )
+            if "germinated_succeeded" not in seed_cols:
+                conn.execute(
+                    "ALTER TABLE seed_batches ADD COLUMN germinated_succeeded INTEGER NOT NULL DEFAULT 0"
+                )
+            if "purchased_at" not in seed_cols:
+                conn.execute("ALTER TABLE seed_batches ADD COLUMN purchased_at TEXT")
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -1064,6 +1104,25 @@ class IGroDatabase:
             "pot_size": data.get("pot_size") or None,
             "environment_id": data.get("environment_id") or None,
             "grow_cycle_id": data.get("grow_cycle_id") or None,
+            "breeding_cross_id": data.get("breeding_cross_id") or None,
+            "seed_batch_id": data.get("seed_batch_id") or None,
+            "mother_plant_id": data.get("mother_plant_id") or None,
+            "is_mother": 1 if data.get("is_mother") else 0,
+            "clone_generation": (
+                int(data["clone_generation"])
+                if data.get("clone_generation") not in (None, "")
+                else None
+            ),
+            "rooting_days": (
+                int(data["rooting_days"])
+                if data.get("rooting_days") not in (None, "")
+                else None
+            ),
+            "clone_rooted": (
+                (1 if data["clone_rooted"] else 0)
+                if data.get("clone_rooted") not in (None, "")
+                else None
+            ),
             "stage": stage,
             "started_at": started_at,
             "stage_started_at": stage_started_at,
@@ -1120,6 +1179,13 @@ class IGroDatabase:
             "pot_size",
             "environment_id",
             "grow_cycle_id",
+            "breeding_cross_id",
+            "seed_batch_id",
+            "mother_plant_id",
+            "is_mother",
+            "clone_generation",
+            "rooting_days",
+            "clone_rooted",
             "started_at",
             "stage_started_at",
             "soil_moisture_entity_id",
@@ -1149,6 +1215,22 @@ class IGroDatabase:
             for non_null in ("name", "plant_type", "medium", "started_at", "stage_started_at"):
                 if non_null in updates and not updates[non_null]:
                     updates.pop(non_null)
+            if "is_mother" in updates:
+                updates["is_mother"] = 1 if updates["is_mother"] else 0
+            if "clone_rooted" in updates:
+                updates["clone_rooted"] = (
+                    (1 if updates["clone_rooted"] else 0)
+                    if updates["clone_rooted"] not in (None, "")
+                    else None
+                )
+            for intf in ("clone_generation", "rooting_days", "expected_flower_days"):
+                if intf in updates:
+                    updates[intf] = (
+                        int(updates[intf]) if updates[intf] not in (None, "") else None
+                    )
+            for nullable_str in ("breeding_cross_id", "seed_batch_id", "mother_plant_id"):
+                if nullable_str in updates and updates[nullable_str] == "":
+                    updates[nullable_str] = None
             if updates:
                 updates["updated_at"] = utc_now_iso()
                 set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -2958,6 +3040,7 @@ class IGroDatabase:
                         "breeder": data.get("breeder") or "Homebred (iGro)",
                         "generation": cross["generation"],
                         "seed_type": inferred_seed_type,
+                        "pack_size": seed_count,
                         "seed_count": seed_count,
                         "breeding_cross_id": cross_id,
                         "mother_name": mother_label,
@@ -3004,7 +3087,7 @@ class IGroDatabase:
             return cur.rowcount > 0
 
     async def async_list_seed_batches(self) -> list[dict[str, Any]]:
-        """List minted seed batches."""
+        """List seedbank packs / minted seed batches."""
         return await self._run(self._list_seed_batches_sync)
 
     def _list_seed_batches_sync(self) -> list[dict[str, Any]]:
@@ -3013,6 +3096,285 @@ class IGroDatabase:
                 "SELECT * FROM seed_batches ORDER BY created_at DESC"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    async def async_create_seed_batch(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Add a seed pack to the Seedbank / Genetics Vault."""
+        return await self._run(self._create_seed_batch_sync, data)
+
+    def _create_seed_batch_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        batch_id = data.get("id") or uuid.uuid4().hex[:12]
+        now = utc_now_iso()
+        pack_raw = data.get("pack_size")
+        count_raw = data.get("seed_count")
+        pack_size = (
+            int(pack_raw)
+            if pack_raw not in (None, "")
+            else (int(count_raw) if count_raw not in (None, "") else 0)
+        )
+        seed_count = (
+            int(count_raw) if count_raw not in (None, "") else pack_size
+        )
+        record = {
+            "id": batch_id,
+            "name": (data.get("name") or "Seed Pack").strip(),
+            "breeder": data.get("breeder") or None,
+            "generation": data.get("generation") or None,
+            "seed_type": data.get("seed_type") or "feminized",
+            "pack_size": pack_size,
+            "seed_count": max(0, seed_count),
+            "expected_flower_days": (
+                int(data["expected_flower_days"])
+                if data.get("expected_flower_days") not in (None, "")
+                else None
+            ),
+            "germinated_attempted": max(0, int(data.get("germinated_attempted") or 0)),
+            "germinated_succeeded": max(0, int(data.get("germinated_succeeded") or 0)),
+            "purchased_at": data.get("purchased_at") or None,
+            "breeding_cross_id": data.get("breeding_cross_id") or None,
+            "mother_name": data.get("mother_name") or None,
+            "father_name": data.get("father_name") or None,
+            "lineage_summary": data.get("lineage_summary") or None,
+            "harvested_at": data.get("harvested_at") or None,
+            "storage_location": data.get("storage_location") or None,
+            "notes": data.get("notes") or None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        cols = ", ".join(record.keys())
+        ph = ", ".join(["?"] * len(record))
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO seed_batches ({cols}) VALUES ({ph})",
+                list(record.values()),
+            )
+            row = conn.execute(
+                "SELECT * FROM seed_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            return dict(row)
+
+    async def async_update_seed_batch(
+        self, batch_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update a seedbank pack."""
+        return await self._run(self._update_seed_batch_sync, batch_id, data)
+
+    def _update_seed_batch_sync(
+        self, batch_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "name",
+            "breeder",
+            "generation",
+            "seed_type",
+            "pack_size",
+            "seed_count",
+            "expected_flower_days",
+            "germinated_attempted",
+            "germinated_succeeded",
+            "purchased_at",
+            "mother_name",
+            "father_name",
+            "lineage_summary",
+            "storage_location",
+            "notes",
+        }
+        updates: dict[str, Any] = {k: v for k, v in data.items() if k in allowed}
+        if "name" in updates and not updates["name"]:
+            updates.pop("name")
+        for intf in ("pack_size", "expected_flower_days"):
+            if intf in updates:
+                updates[intf] = (
+                    max(0, int(updates[intf]))
+                    if updates[intf] not in (None, "")
+                    else None
+                )
+        for non_null_int in ("seed_count", "germinated_attempted", "germinated_succeeded"):
+            if non_null_int in updates:
+                updates[non_null_int] = (
+                    max(0, int(updates[non_null_int]))
+                    if updates[non_null_int] not in (None, "")
+                    else 0
+                )
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM seed_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            if not existing:
+                return None
+            if updates:
+                updates["updated_at"] = utc_now_iso()
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE seed_batches SET {set_clause} WHERE id = ?",
+                    [*updates.values(), batch_id],
+                )
+            row = conn.execute(
+                "SELECT * FROM seed_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            return dict(row)
+
+    async def async_pop_seeds(
+        self, batch_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Decrement seed pack stock, record germination stats & spawn linked plants."""
+        return await self._run(self._pop_seeds_sync, batch_id, data)
+
+    def _pop_seeds_sync(
+        self, batch_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        seeds_popped = max(1, int(data.get("seeds_popped") or 1))
+        sprouted_raw = data.get("sprouted_count")
+        sprouted = (
+            max(0, min(int(sprouted_raw), seeds_popped))
+            if sprouted_raw not in (None, "")
+            else seeds_popped
+        )
+        create_plants = bool(data.get("create_plants", True))
+
+        with self._connect() as conn:
+            batch = conn.execute(
+                "SELECT * FROM seed_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            if not batch:
+                return None
+            new_count = max(0, int(batch["seed_count"] or 0) - seeds_popped)
+            new_att = int(batch["germinated_attempted"] or 0) + seeds_popped
+            new_succ = int(batch["germinated_succeeded"] or 0) + sprouted
+            conn.execute(
+                """
+                UPDATE seed_batches
+                SET seed_count = ?, germinated_attempted = ?, germinated_succeeded = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (new_count, new_att, new_succ, now, batch_id),
+            )
+            updated_batch = dict(
+                conn.execute(
+                    "SELECT * FROM seed_batches WHERE id = ?", (batch_id,)
+                ).fetchone()
+            )
+
+        created_plants: list[dict[str, Any]] = []
+        if create_plants and sprouted > 0:
+            prefix = (data.get("name_prefix") or updated_batch["name"]).strip()
+            plant_type = (
+                "autoflower"
+                if (updated_batch.get("seed_type") or "").lower() == "autoflower"
+                else "photoperiod"
+            )
+            started_at = data.get("started_at") or now[:10]
+            for idx in range(1, sprouted + 1):
+                pname = f"{prefix} #{idx}" if sprouted > 1 else prefix
+                created_plants.append(
+                    self._create_plant_sync(
+                        {
+                            "name": pname,
+                            "strain": updated_batch["name"],
+                            "breeder": updated_batch.get("breeder"),
+                            "plant_type": plant_type,
+                            "medium": data.get("medium") or "soil",
+                            "pot_size": data.get("pot_size") or None,
+                            "environment_id": data.get("environment_id") or None,
+                            "grow_cycle_id": data.get("grow_cycle_id") or None,
+                            "breeding_cross_id": updated_batch.get("breeding_cross_id"),
+                            "seed_batch_id": batch_id,
+                            "expected_flower_days": updated_batch.get(
+                                "expected_flower_days"
+                            ),
+                            "stage": data.get("stage") or STAGE_GERMINATION,
+                            "started_at": started_at,
+                            "notes": data.get("notes")
+                            or (
+                                f"Popped from {updated_batch['name']}"
+                                + (
+                                    f" ({updated_batch['lineage_summary']})"
+                                    if updated_batch.get("lineage_summary")
+                                    else ""
+                                )
+                            ),
+                        }
+                    )
+                )
+
+        return {"seed_batch": updated_batch, "plants": created_plants}
+
+    async def async_take_clones(
+        self, mother_plant_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Flag mother plant and spawn G1/G2/... linked clone child plants."""
+        return await self._run(self._take_clones_sync, mother_plant_id, data)
+
+    def _take_clones_sync(
+        self, mother_plant_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        cut_count = max(1, min(int(data.get("count") or 1), 50))
+        with self._connect() as conn:
+            mother = conn.execute(
+                "SELECT * FROM plants WHERE id = ?", (mother_plant_id,)
+            ).fetchone()
+            if not mother:
+                return None
+            if not mother["is_mother"]:
+                conn.execute(
+                    "UPDATE plants SET is_mother = 1, updated_at = ? WHERE id = ?",
+                    (now, mother_plant_id),
+                )
+            mother_dict = dict(
+                conn.execute(
+                    "SELECT * FROM plants WHERE id = ?", (mother_plant_id,)
+                ).fetchone()
+            )
+            existing_cuts = conn.execute(
+                "SELECT COUNT(*) FROM plants WHERE mother_plant_id = ?",
+                (mother_plant_id,),
+            ).fetchone()[0]
+
+        next_gen = int(mother_dict.get("clone_generation") or 0) + 1
+        prefix = (data.get("name_prefix") or f"{mother_dict['name']} Cut").strip()
+        cut_date = data.get("cut_date") or now[:10]
+        medium = data.get("medium") or "rockwool"
+        clones: list[dict[str, Any]] = []
+        for i in range(1, cut_count + 1):
+            num = existing_cuts + i
+            clones.append(
+                self._create_plant_sync(
+                    {
+                        "name": f"{prefix} #{num}",
+                        "strain": mother_dict.get("strain") or mother_dict["name"],
+                        "breeder": mother_dict.get("breeder"),
+                        "plant_type": "clone",
+                        "medium": medium,
+                        "pot_size": data.get("pot_size") or None,
+                        "environment_id": data.get("environment_id")
+                        or mother_dict.get("environment_id"),
+                        "grow_cycle_id": data.get("grow_cycle_id") or None,
+                        "breeding_cross_id": mother_dict.get("breeding_cross_id"),
+                        "seed_batch_id": mother_dict.get("seed_batch_id"),
+                        "mother_plant_id": mother_plant_id,
+                        "clone_generation": next_gen,
+                        "rooting_days": (
+                            int(data["rooting_days"])
+                            if data.get("rooting_days") not in (None, "")
+                            else None
+                        ),
+                        "clone_rooted": (
+                            bool(data["clone_rooted"])
+                            if data.get("clone_rooted") not in (None, "")
+                            else (True if data.get("rooting_days") not in (None, "") else None)
+                        ),
+                        "expected_flower_days": mother_dict.get("expected_flower_days"),
+                        "stage": data.get("stage") or "seedling",
+                        "started_at": cut_date,
+                        "notes": data.get("notes")
+                        or f"G{next_gen} clone taken from {mother_dict['name']}",
+                    }
+                )
+            )
+
+        return {"mother": mother_dict, "clones": clones}
 
     async def async_delete_seed_batch(self, batch_id: str) -> bool:
         """Delete a seed batch."""

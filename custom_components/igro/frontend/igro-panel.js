@@ -12,6 +12,7 @@ import {
   PHENO_STATUS_META,
   POLLEN_DONOR_META,
   REMINDER_ACTION_META,
+  SEED_TYPE_META,
   STAGE_META,
   downloadTextFile,
   escapeHtml,
@@ -23,14 +24,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=0.9.0";
+} from "./api.js?v=1.0.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=0.9.0";
+} from "./charts.js?v=1.0.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -54,14 +55,17 @@ import {
   renderPhotoModal,
   renderPlantModal,
   renderPollenModal,
+  renderPopSeedModal,
   renderPresetModal,
   renderReminderModal,
   renderReservoirModal,
   renderScaledMixHtml,
+  renderSeedBatchModal,
   renderStageHistoryModal,
   renderStageModal,
-} from "./modals.js?v=0.9.0";
-import { PANEL_STYLES } from "./styles.js?v=0.9.0";
+  renderTakeClonesModal,
+} from "./modals.js?v=1.0.0";
+import { PANEL_STYLES } from "./styles.js?v=1.0.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -77,6 +81,7 @@ class IGroPanel extends HTMLElement {
     this._plantSubTab = "journal"; // journal | photos | history | harvest
     this._journalSubTab = "logs"; // logs | reminders | presets
     this._breedingSubTab = "crosses"; // crosses | phenos | pollen | seeds
+    this._vaultSubTab = "seedbank"; // seedbank | lineage
     this._fertSubTab = "reservoirs"; // reservoirs | schedules | history
     this._selectedPhenoHuntId = null;
     this._multiSelectMode = false;
@@ -94,6 +99,9 @@ class IGroPanel extends HTMLElement {
       archiveCycle: "",
       archiveKeepersOnly: false,
       archiveSort: "newest",
+      vaultSearch: "",
+      vaultSeedType: "",
+      vaultInStockOnly: false,
     };
 
     this._state = {
@@ -110,6 +118,7 @@ class IGroPanel extends HTMLElement {
       pollen_batches: [],
       breeding_crosses: [],
       seed_batches: [],
+      clone_lineage_trees: [],
       pheno_hunts: [],
       reservoirs: [],
       dosing_channels: [],
@@ -397,6 +406,8 @@ class IGroPanel extends HTMLElement {
       mainHtml = this._renderFertigation(unit);
     } else if (this._tab === "breeding") {
       mainHtml = this._renderBreeding();
+    } else if (this._tab === "vault") {
+      mainHtml = this._renderVault();
     } else if (this._tab === "archive") {
       mainHtml = this._renderArchive();
     }
@@ -455,6 +466,12 @@ class IGroPanel extends HTMLElement {
         modalHtml = renderBatchMoveModal(this._modal.data, this._state);
       } else if (this._modal.type === "env_history") {
         modalHtml = renderEnvClimateHistoryModal(this._modal.data);
+      } else if (this._modal.type === "seed_batch") {
+        modalHtml = renderSeedBatchModal(this._modal.data);
+      } else if (this._modal.type === "pop_seed") {
+        modalHtml = renderPopSeedModal(this._modal.data, this._state);
+      } else if (this._modal.type === "take_clones") {
+        modalHtml = renderTakeClonesModal(this._modal.data, this._state);
       } else if (this._modal.type === "confirm") {
         modalHtml = renderConfirmModal(this._modal.data);
       }
@@ -476,6 +493,7 @@ class IGroPanel extends HTMLElement {
             <button class="nav-tab ${this._tab === "fertigation" ? "active" : ""}" data-tab="fertigation">💧 Fertigation</button>
             <button class="nav-tab ${this._tab === "journal" ? "active" : ""}" data-tab="journal">📓 Journal</button>
             <button class="nav-tab ${this._tab === "gallery" ? "active" : ""}" data-tab="gallery">📷 Gallery</button>
+            <button class="nav-tab ${this._tab === "vault" ? "active" : ""}" data-tab="vault">🌰 Vault</button>
             <button class="nav-tab ${this._tab === "breeding" ? "active" : ""}" data-tab="breeding">🧬 Breeding</button>
             <button class="nav-tab ${this._tab === "archive" ? "active" : ""}" data-tab="archive">🏆 Archive</button>
           </nav>
@@ -621,7 +639,13 @@ class IGroPanel extends HTMLElement {
           </div>
         </div>
         <div class="card-body">
-          <h3 class="plant-title">${escapeHtml(p.name)}</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <h3 class="plant-title" style="margin:0;">${escapeHtml(p.name)}</h3>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              ${p.is_mother ? `<span class="badge badge-warn" title="Mother Plant">👑</span>` : ""}
+              ${p.clone_generation ? `<span class="badge badge-ok" title="Clone Generation">G${p.clone_generation}</span>` : ""}
+            </div>
+          </div>
           <div class="plant-subtitle">
             ${escapeHtml([p.strain, p.breeder].filter(Boolean).join(" · ") || (p.plant_type || "Plant"))}
           </div>
@@ -922,6 +946,24 @@ class IGroPanel extends HTMLElement {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <h1 style="margin:0;font-size:24px;">${escapeHtml(plant.name)}</h1>
             ${stageBadgeHtml(plant.stage)}
+            ${plant.is_mother ? `<span class="badge badge-warn">👑 Mother Plant</span>` : ""}
+            ${
+              plant.mother_plant_id
+                ? `<button class="badge badge-ok" style="border:none;cursor:pointer;" data-open-plant="${escapeHtml(plant.mother_plant_id)}" title="Open mother plant">🌿 G${plant.clone_generation || 1} Clone of ${escapeHtml(plant.mother_plant_name || "Mother")}</button>`
+                : ""
+            }
+            ${
+              plant.seed_batch_name
+                ? `<span class="badge badge-muted">🌰 ${escapeHtml(plant.seed_batch_name)}</span>`
+                : ""
+            }
+            ${
+              plant.clone_rooted === 1 || plant.clone_rooted === true
+                ? `<span class="badge badge-ok">✅ Rooted${plant.rooting_days !== null && plant.rooting_days !== undefined ? ` (${plant.rooting_days}d)` : ""}</span>`
+                : plant.clone_rooted === 0 || plant.clone_rooted === false
+                ? `<span class="badge badge-danger">❌ Failed Root</span>`
+                : ""
+            }
           </div>
           <p style="margin:4px 0 10px;color:var(--igro-text-muted);font-size:14px;">
             ${escapeHtml([plant.strain, plant.breeder, plant.plant_type].filter(Boolean).join(" · "))}
@@ -997,10 +1039,27 @@ class IGroPanel extends HTMLElement {
                 : ""
             }
             <button class="btn btn-sm" data-plant-reminder="${escapeHtml(plant.id)}">⏰ + Reminder</button>
+            <button class="btn btn-sm" data-take-clones="${escapeHtml(plant.id)}">🌿 Take Clones</button>
+            <button class="btn btn-sm" data-toggle-mother="${escapeHtml(plant.id)}">${plant.is_mother ? "👑 Unset Mother" : "👑 Set Mother"}</button>
             <button class="btn btn-sm" data-config-fertigation="${escapeHtml(plant.id)}">💧 ${plant.fertigation ? "Fertigation" : "+ Fertigation"}</button>
             ${plant.fertigation ? `<button class="btn btn-sm btn-primary" data-run-fert-shot="${escapeHtml(plant.id)}">⚡ Pulse Feed</button>` : ""}
             <button class="btn btn-sm" data-record-harvest="${escapeHtml(plant.id)}">🌾 ${plant.harvest ? "Edit Harvest" : "Record Harvest"}</button>
           </div>
+          ${
+            plant.clone_count > 0
+              ? `
+                <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(234,179,8,0.08);border:1px solid var(--igro-border);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                    <strong>👑 Mother Lineage Stats:</strong>
+                    <span>🌿 ${plant.clone_count} cut${plant.clone_count === 1 ? "" : "s"} taken</span>
+                    ${plant.clone_strike_rate_pct !== null && plant.clone_strike_rate_pct !== undefined ? `<span>🎯 Strike Rate: <strong>${plant.clone_strike_rate_pct}%</strong></span>` : ""}
+                    ${plant.avg_rooting_days !== null && plant.avg_rooting_days !== undefined ? `<span>⏱ Avg Rooting: <strong>${plant.avg_rooting_days}d</strong></span>` : ""}
+                  </div>
+                  <button class="btn btn-sm" id="btn-view-plant-lineage">🌳 View Lineage Tree</button>
+                </div>
+              `
+              : ""
+          }
           ${
             plant.fertigation
               ? (() => {
@@ -2158,7 +2217,11 @@ class IGroPanel extends HTMLElement {
                       <span class="badge badge-warn">${sb.seed_count} seeds</span>
                     </div>
                   </div>
-                  <button class="btn btn-sm btn-danger" data-delete-seed-batch="${escapeHtml(sb.id)}">🗑</button>
+                    <div style="display:flex;gap:6px;">
+                      <button class="btn btn-sm btn-primary" data-pop-seed-batch="${escapeHtml(sb.id)}" title="Pop seeds">🌱 Pop</button>
+                      <button class="btn btn-sm" data-edit-seed-batch="${escapeHtml(sb.id)}" title="Edit pack">✏️</button>
+                      <button class="btn btn-sm btn-danger" data-delete-seed-batch="${escapeHtml(sb.id)}">🗑</button>
+                    </div>
                 </div>
                 ${sb.lineage_summary ? `<div style="font-size:13px;font-weight:600;margin-top:10px;">🧬 ${escapeHtml(sb.lineage_summary)}</div>` : ""}
                 <div class="meta-row" style="margin-top:8px;margin-bottom:0;">
@@ -2219,6 +2282,249 @@ class IGroPanel extends HTMLElement {
           <button class="nav-tab ${this._breedingSubTab === "seeds" ? "active" : ""}" data-breeding-subtab="seeds">🌰 Minted Seeds (${seeds.length})</button>
         </div>
         ${headerAction}
+      </div>
+      ${bodyHtml}
+    `;
+  }
+
+  _renderLineageNode(node) {
+    const childrenHtml = (node.children || []).length
+      ? `<div class="lineage-children">${node.children.map((ch) => this._renderLineageNode(ch)).join("")}</div>`
+      : "";
+
+    if (node.node_type === "seed_batch") {
+      const typeMeta = SEED_TYPE_META[node.seed_type] || { label: node.seed_type || "Seed", icon: "🌰", cls: "badge-muted" };
+      return `
+        <div class="lineage-node">
+          <div class="lineage-node-card is-seed">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>🌰 ${escapeHtml(node.name)}</strong>
+              ${node.breeder ? `<span style="font-size:12px;color:var(--igro-text-muted);">${escapeHtml(node.breeder)}</span>` : ""}
+              ${node.generation ? `<span class="badge badge-info">${escapeHtml(node.generation)}</span>` : ""}
+              <span class="badge ${typeMeta.cls}">${typeMeta.icon} ${escapeHtml(typeMeta.label)}</span>
+              ${node.germination_rate_pct !== null && node.germination_rate_pct !== undefined ? `<span class="badge badge-ok">🌱 ${node.germination_rate_pct}% germ</span>` : ""}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="badge badge-muted">${node.seed_count ?? 0}${node.pack_size ? ` / ${node.pack_size}` : ""} seeds left</span>
+              <button class="btn btn-sm btn-primary" data-pop-seed-batch="${escapeHtml(node.id)}">🌱 Pop</button>
+            </div>
+          </div>
+          ${childrenHtml}
+        </div>
+      `;
+    }
+
+    const isMother = Boolean(node.is_mother || (node.clone_count || 0) > 0);
+    const cardCls = isMother ? "is-mother" : node.clone_generation ? "is-clone" : "";
+    const genBadge = node.clone_generation
+      ? `<span class="badge badge-ok">🌿 G${node.clone_generation}</span>`
+      : `<span class="badge badge-muted">🪴 From Seed</span>`;
+    const rootBadge =
+      node.clone_rooted === 1 || node.clone_rooted === true
+        ? `<span class="badge badge-ok">✅${node.rooting_days !== null && node.rooting_days !== undefined ? ` ${node.rooting_days}d` : ""}</span>`
+        : node.clone_rooted === 0 || node.clone_rooted === false
+        ? `<span class="badge badge-danger">❌ Failed</span>`
+        : node.clone_generation
+        ? `<span class="badge badge-warn">⏳ Dome</span>`
+        : "";
+
+    return `
+      <div class="lineage-node">
+        <div class="lineage-node-card clickable ${cardCls}" data-open-plant="${escapeHtml(node.id)}">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>${isMother ? "👑 " : ""}${escapeHtml(node.name)}</strong>
+            ${stageBadgeHtml(node.stage)}
+            ${genBadge}
+            ${rootBadge}
+            ${node.dry_weight_g !== null && node.dry_weight_g !== undefined ? `<span class="badge badge-info">🌾 ${node.dry_weight_g} g</span>` : ""}
+            ${node.is_keeper ? `<span class="badge badge-warn">🏆 Keeper</span>` : ""}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            ${
+              node.clone_count > 0
+                ? `<span style="font-size:12px;color:var(--igro-text-muted);">${node.clone_count} cut${node.clone_count === 1 ? "" : "s"}${node.clone_strike_rate_pct !== null && node.clone_strike_rate_pct !== undefined ? ` · ${node.clone_strike_rate_pct}% strike` : ""}${node.avg_rooting_days !== null && node.avg_rooting_days !== undefined ? ` · ${node.avg_rooting_days}d avg` : ""}</span>`
+                : ""
+            }
+            <button class="btn btn-sm" data-take-clones="${escapeHtml(node.id)}" title="Take clones from this plant">🌿 Clone</button>
+          </div>
+        </div>
+        ${childrenHtml}
+      </div>
+    `;
+  }
+
+  _renderVault() {
+    const s = this._state.summary || {};
+    const allSeeds = this._state.seed_batches || [];
+    const trees = this._state.clone_lineage_trees || [];
+    const f = this._filters;
+
+    const totalSeedsRemaining =
+      s.total_seeds_remaining ??
+      allSeeds.reduce((acc, b) => acc + (Number(b.seed_count) || 0), 0);
+    const totalAtt = allSeeds.reduce((acc, b) => acc + (Number(b.germinated_attempted) || 0), 0);
+    const totalSucc = allSeeds.reduce((acc, b) => acc + (Number(b.germinated_succeeded) || 0), 0);
+    const overallGermPct = totalAtt > 0 ? Math.round((totalSucc / totalAtt) * 1000) / 10 : null;
+    const motherCount =
+      s.mother_plants ?? (this._state.plants || []).filter((p) => p.is_mother).length;
+
+    let bodyHtml = "";
+    if (this._vaultSubTab === "seedbank") {
+      const filtered = allSeeds.filter((sb) => {
+        if (f.vaultSeedType && sb.seed_type !== f.vaultSeedType) return false;
+        if (f.vaultInStockOnly && (sb.seed_count || 0) <= 0) return false;
+        if (f.vaultSearch) {
+          const q = f.vaultSearch.toLowerCase();
+          const hay = `${sb.name || ""} ${sb.breeder || ""} ${sb.lineage_summary || ""} ${sb.storage_location || ""} ${sb.notes || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      bodyHtml = `
+        <div class="filter-bar">
+          <input class="input" id="filter-vault-search" placeholder="Search strain, breeder, lineage, fridge..." value="${escapeHtml(f.vaultSearch)}" style="min-width:230px;" />
+          <select class="select" id="filter-vault-type">
+            <option value="">All Seed Types</option>
+            ${Object.entries(SEED_TYPE_META).map(([k, m]) => `<option value="${k}" ${f.vaultSeedType === k ? "selected" : ""}>${m.icon} ${m.label}</option>`).join("")}
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="filter-vault-instock" ${f.vaultInStockOnly ? "checked" : ""} />
+            <span>In Stock Only</span>
+          </label>
+        </div>
+
+        ${
+          filtered.length
+            ? `<div class="grid-cards">${filtered
+                .map((sb) => {
+                  const typeMeta = SEED_TYPE_META[sb.seed_type] || { label: sb.seed_type || "regular", icon: "🌰", cls: "badge-muted" };
+                  const packSize = Math.max(sb.pack_size || sb.seed_count || 1, sb.seed_count || 0, 1);
+                  const pct = Math.min(100, Math.round(((sb.seed_count || 0) / packSize) * 100));
+                  const stockBadge = sb.is_out_of_stock
+                    ? `<span class="badge badge-danger">Empty</span>`
+                    : sb.is_low_stock
+                    ? `<span class="badge badge-warn">Low Stock</span>`
+                    : `<span class="badge badge-ok">In Stock</span>`;
+                  const fillCls = sb.is_out_of_stock ? "empty" : sb.is_low_stock ? "low" : "";
+
+                  return `
+                    <div class="card">
+                      <div class="card-body">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                          <div>
+                            <h3 class="plant-title" style="margin:0;">🌰 ${escapeHtml(sb.name)}</h3>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                              ${stockBadge}
+                              <span class="badge ${typeMeta.cls}">${typeMeta.icon} ${escapeHtml(typeMeta.label)}</span>
+                              ${sb.generation ? `<span class="badge badge-info">${escapeHtml(sb.generation)}</span>` : ""}
+                              ${sb.expected_flower_days ? `<span class="badge badge-muted">🌸 ~${sb.expected_flower_days}d</span>` : ""}
+                            </div>
+                          </div>
+                          <div style="display:flex;gap:4px;">
+                            <button class="btn btn-sm" data-edit-seed-batch="${escapeHtml(sb.id)}" title="Edit pack">✏️</button>
+                            <button class="btn btn-sm btn-danger" data-delete-seed-batch="${escapeHtml(sb.id)}" title="Delete pack">🗑</button>
+                          </div>
+                        </div>
+
+                        <div style="margin-top:12px;">
+                          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+                            <span><strong>${sb.seed_count ?? 0}</strong>${sb.pack_size ? ` / ${sb.pack_size}` : ""} seeds left</span>
+                            ${
+                              sb.germination_rate_pct !== null && sb.germination_rate_pct !== undefined
+                                ? `<span style="color:var(--igro-accent);font-weight:700;">🌱 ${sb.germination_rate_pct}% germ (${sb.germinated_succeeded}/${sb.germinated_attempted})</span>`
+                                : `<span style="color:var(--igro-text-muted);">No germ runs yet</span>`
+                            }
+                          </div>
+                          <div class="stock-bar"><div class="stock-fill ${fillCls}" style="width:${pct}%;"></div></div>
+                        </div>
+
+                        ${sb.lineage_summary ? `<div style="font-size:12px;font-weight:600;margin-top:10px;">🧬 ${escapeHtml(sb.lineage_summary)}</div>` : ""}
+                        <div class="meta-row" style="margin-top:8px;margin-bottom:0;">
+                          ${sb.breeder ? `<span>🏷 ${escapeHtml(sb.breeder)}</span>` : ""}
+                          ${sb.storage_location ? `<span>📍 ${escapeHtml(sb.storage_location)}</span>` : ""}
+                          ${sb.purchased_at ? `<span>📅 ${formatDate(sb.purchased_at)}</span>` : ""}
+                          ${sb.popped_plant_count ? `<span>🪴 ${sb.popped_plant_count} plant${sb.popped_plant_count === 1 ? "" : "s"} popped</span>` : ""}
+                        </div>
+                        ${sb.notes ? `<p class="log-notes">${escapeHtml(sb.notes)}</p>` : ""}
+
+                        <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <button class="btn btn-sm btn-primary" data-pop-seed-batch="${escapeHtml(sb.id)}">🌱 Pop Seeds</button>
+                          ${
+                            (sb.linked_plant_ids || []).length
+                              ? `<button class="btn btn-sm" data-open-plant="${escapeHtml(sb.linked_plant_ids[0])}">🪴 View Plant →</button>`
+                              : ""
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}</div>`
+            : `<div class="empty-state">
+                <div class="empty-state-emoji">🌰</div>
+                <h3>${allSeeds.length ? "No matching seed packs" : "Your Seedbank Vault is empty"}</h3>
+                <p>Catalog your seed packs with breeder, seed type, stock count, fridge location, and germination success rates—then pop seeds straight into active Plant cards.</p>
+                <button class="btn btn-primary" id="btn-empty-seed-batch">+ Add First Seed Pack</button>
+              </div>`
+        }
+      `;
+    } else {
+      bodyHtml = trees.length
+        ? `
+          <div style="font-size:12px;color:var(--igro-text-muted);margin-bottom:12px;">
+            Interactive lineage tree connecting <strong>🌰 Seed Packs → 🪴 Seed Plants / 👑 Mothers → 🌿 G1 → 🌿 G2 Clones</strong>. Click any plant node to inspect its grow log, harvest, or take fresh cuts.
+          </div>
+          <div class="lineage-tree-wrap">
+            ${trees.map((t) => `<div class="lineage-tree">${this._renderLineageNode(t)}</div>`).join("")}
+          </div>
+        `
+        : `<div class="empty-state">
+            <div class="empty-state-emoji">🌳</div>
+            <h3>No clone lineage trees yet</h3>
+            <p>Pop seeds from your Vault or click <strong>🌿 Take Clones</strong> on any Plant Detail page to build multi-generation Mother → G1 → G2 clone trees with rooting strike rates.</p>
+            <button class="btn btn-primary" data-tab="plants">🪴 Browse Plants</button>
+          </div>`;
+    }
+
+    return `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Seed Packs</div>
+            <div class="kpi-value">${allSeeds.length}</div>
+          </div>
+          <span class="kpi-emoji">🌰</span>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Seeds Remaining</div>
+            <div class="kpi-value">${totalSeedsRemaining}</div>
+          </div>
+          <span class="kpi-emoji">🫘</span>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Avg Germination</div>
+            <div class="kpi-value">${overallGermPct !== null ? `${overallGermPct}%` : "—"}</div>
+          </div>
+          <span class="kpi-emoji">🌱</span>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Mother Plants</div>
+            <div class="kpi-value">${motherCount}</div>
+          </div>
+          <span class="kpi-emoji">👑</span>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <div class="nav-tabs">
+          <button class="nav-tab ${this._vaultSubTab === "seedbank" ? "active" : ""}" data-vault-subtab="seedbank">🌰 Seedbank Inventory (${allSeeds.length})</button>
+          <button class="nav-tab ${this._vaultSubTab === "lineage" ? "active" : ""}" data-vault-subtab="lineage">🌳 Clone Lineage Tree (${trees.length})</button>
+        </div>
+        <button class="btn btn-primary" id="btn-add-seed-batch">+ Add Seed Pack</button>
       </div>
       ${bodyHtml}
     `;
@@ -3597,6 +3903,94 @@ class IGroPanel extends HTMLElement {
     });
 
     // Modal-specific handlers
+    // Vault / Seedbank & Clone Lineage actions (Issue #13)
+    root.querySelectorAll("[data-vault-subtab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._vaultSubTab = el.dataset.vaultSubtab;
+        this._render();
+      });
+    });
+
+    const openNewSeedBatch = () => {
+      this._modal = { type: "seed_batch", data: null };
+      this._render();
+    };
+    root.getElementById("btn-add-seed-batch")?.addEventListener("click", openNewSeedBatch);
+    root.getElementById("btn-empty-seed-batch")?.addEventListener("click", openNewSeedBatch);
+
+    root.getElementById("filter-vault-search")?.addEventListener("input", (e) => {
+      this._filters.vaultSearch = e.target.value;
+      this._render();
+      const inp = this.shadowRoot.getElementById("filter-vault-search");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+    root.getElementById("filter-vault-type")?.addEventListener("change", (e) => {
+      this._filters.vaultSeedType = e.target.value;
+      this._render();
+    });
+    root.getElementById("filter-vault-instock")?.addEventListener("change", (e) => {
+      this._filters.vaultInStockOnly = e.target.checked;
+      this._render();
+    });
+
+    root.querySelectorAll("[data-edit-seed-batch]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sb = (this._state.seed_batches || []).find((b) => b.id === el.dataset.editSeedBatch);
+        if (sb) {
+          this._modal = { type: "seed_batch", data: sb };
+          this._render();
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-pop-seed-batch]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sb = (this._state.seed_batches || []).find((b) => b.id === el.dataset.popSeedBatch);
+        if (sb) {
+          this._modal = { type: "pop_seed", data: sb };
+          this._render();
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-take-clones]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const plant = (this._state.plants || []).find((p) => p.id === el.dataset.takeClones);
+        if (plant) {
+          this._modal = { type: "take_clones", data: plant };
+          this._render();
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-toggle-mother]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const plant = (this._state.plants || []).find((p) => p.id === el.dataset.toggleMother);
+        if (!plant) return;
+        const nextVal = !plant.is_mother;
+        try {
+          await this._api.updatePlant(plant.id, { is_mother: nextVal });
+          await this._refreshState();
+          this._showToast(nextVal ? `👑 Flagged ${plant.name} as a Mother Plant!` : `Removed Mother flag from ${plant.name}`);
+        } catch (err) {
+          this._showToast(`Error: ${err.message || err}`, true);
+        }
+      });
+    });
+
+    root.getElementById("btn-view-plant-lineage")?.addEventListener("click", () => {
+      this._tab = "vault";
+      this._selectedPlantId = null;
+      this._vaultSubTab = "lineage";
+      this._render();
+    });
+
     this._bindModalForms();
   }
 
@@ -3609,6 +4003,17 @@ class IGroPanel extends HTMLElement {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      data.is_mother = fd.get("is_mother") !== null;
+      if (data.clone_rooted === "1") {
+        data.clone_rooted = true;
+      } else if (data.clone_rooted === "0") {
+        data.clone_rooted = false;
+      } else {
+        data.clone_rooted = null;
+      }
+      for (const intF of ["expected_flower_days", "rooting_days"]) {
+        data[intF] = data[intF] !== undefined && data[intF] !== "" ? parseInt(data[intF], 10) : null;
+      }
       for (const k of Object.keys(data)) {
         if (data[k] === "") data[k] = null;
       }
@@ -4474,6 +4879,109 @@ class IGroPanel extends HTMLElement {
         this._multiSelectMode = false;
         await this._refreshState();
         this._showToast(`Moved ${res?.count ?? 0} plants!`);
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Seedbank Pack create/edit modal (Issue #13)
+    root.getElementById("seed-batch-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      for (const intF of [
+        "pack_size",
+        "seed_count",
+        "expected_flower_days",
+        "germinated_attempted",
+        "germinated_succeeded",
+      ]) {
+        if (intF in data) {
+          data[intF] = data[intF] !== "" ? parseInt(data[intF], 10) : null;
+        }
+      }
+      for (const k of Object.keys(data)) {
+        if (data[k] === "") data[k] = null;
+      }
+      try {
+        if (this._modal.data?.id) {
+          await this._api.updateSeedBatch(this._modal.data.id, data);
+          this._showToast("Seed pack updated!");
+        } else {
+          await this._api.createSeedBatch(data);
+          this._showToast("Seed pack added to Vault!");
+        }
+        this._modal = null;
+        await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Pop Seeds modal (Issue #13)
+    root.getElementById("pop-seed-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const batch = this._modal.data;
+      const data = {
+        seeds_popped: parseInt(fd.get("seeds_popped") || "1", 10),
+        name_prefix: (fd.get("name_prefix") || "").trim() || null,
+        environment_id: fd.get("environment_id") || null,
+        grow_cycle_id: fd.get("grow_cycle_id") || null,
+        medium: fd.get("medium") || "soil",
+        started_at: fd.get("started_at") || null,
+        create_plants: fd.get("create_plants") !== null,
+        notes: (fd.get("notes") || "").trim() || null,
+      };
+      const spr = fd.get("sprouted_count");
+      if (spr !== null && spr !== "") {
+        data.sprouted_count = parseInt(spr, 10);
+      }
+      try {
+        const res = await this._api.popSeeds(batch.id, data);
+        this._modal = null;
+        await this._refreshState();
+        const spawned = (res?.plants || []).length;
+        this._showToast(
+          spawned
+            ? `🌱 Popped ${data.seeds_popped} seed${data.seeds_popped === 1 ? "" : "s"} & created ${spawned} plant${spawned === 1 ? "" : "s"}!`
+            : `🌱 Recorded germination run for ${batch.name}!`
+        );
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Take Clones modal (Issue #13)
+    root.getElementById("take-clones-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const mother = this._modal.data;
+      const rootedRaw = fd.get("clone_rooted");
+      const data = {
+        count: parseInt(fd.get("count") || "1", 10),
+        cut_date: fd.get("cut_date") || null,
+        name_prefix: (fd.get("name_prefix") || "").trim() || null,
+        medium: fd.get("medium") || "rockwool",
+        environment_id: fd.get("environment_id") || null,
+        grow_cycle_id: fd.get("grow_cycle_id") || null,
+        notes: (fd.get("notes") || "").trim() || null,
+      };
+      const rDays = fd.get("rooting_days");
+      if (rDays !== null && rDays !== "") {
+        data.rooting_days = parseInt(rDays, 10);
+      }
+      if (rootedRaw === "1") {
+        data.clone_rooted = true;
+      } else if (rootedRaw === "0") {
+        data.clone_rooted = false;
+      }
+      try {
+        const res = await this._api.takeClones(mother.id, data);
+        this._modal = null;
+        await this._refreshState();
+        const cuts = (res?.clones || []).length;
+        this._showToast(`🌿 Took ${cuts} clone${cuts === 1 ? "" : "s"} from ${mother.name}!`);
       } catch (err) {
         this._showToast(`Error: ${err.message || err}`, true);
       }

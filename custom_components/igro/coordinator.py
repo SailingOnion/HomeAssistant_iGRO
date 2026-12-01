@@ -15,9 +15,12 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .calculations import (
+    build_clone_lineage_trees,
     build_pedigree_tree,
     calculate_dew_point_c,
     calculate_vpd_kpa,
+    compute_clone_stats,
+    compute_germination_rate_pct,
     compute_harvest_metrics,
     compute_pheno_overall_score,
     compute_plant_day_metrics,
@@ -852,6 +855,44 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for ev in raw_fert_events
         ]
 
+        enriched_seed_batches: list[dict[str, Any]] = []
+        seed_name_map = {sb["id"]: sb["name"] for sb in raw_seed_batches}
+        plant_list_vals = list(plants_map.values())
+        for pid, p_obj in plants_map.items():
+            c_stats = compute_clone_stats(pid, plant_list_vals)
+            mid = p_obj.get("mother_plant_id")
+            p_obj["is_mother"] = bool(p_obj.get("is_mother"))
+            p_obj["seed_batch_name"] = seed_name_map.get(p_obj.get("seed_batch_id") or "")
+            p_obj["mother_plant_name"] = (
+                plants_map[mid]["name"] if mid and mid in plants_map else None
+            )
+            p_obj["clone_count"] = c_stats["clone_count"]
+            p_obj["clone_strike_rate_pct"] = c_stats["clone_strike_rate_pct"]
+            p_obj["avg_rooting_days"] = c_stats["avg_rooting_days"]
+
+        for sb in raw_seed_batches:
+            sbid = sb["id"]
+            linked = [p["id"] for p in plant_list_vals if p.get("seed_batch_id") == sbid]
+            cnt = int(sb.get("seed_count") or 0)
+            pack = int(sb.get("pack_size") or cnt)
+            enriched_seed_batches.append(
+                {
+                    **sb,
+                    "pack_size": pack,
+                    "germination_rate_pct": compute_germination_rate_pct(
+                        sb.get("germinated_attempted"), sb.get("germinated_succeeded")
+                    ),
+                    "popped_plant_count": len(linked),
+                    "linked_plant_ids": linked,
+                    "is_out_of_stock": cnt <= 0,
+                    "is_low_stock": 0 < cnt <= 2,
+                }
+            )
+
+        clone_lineage_trees = build_clone_lineage_trees(
+            enriched_seed_batches, list(plants_map.values())
+        )
+
         self._rebind_state_listeners(tracked_entity_ids)
 
         result = {
@@ -867,7 +908,8 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "reminders": enriched_reminders,
             "pollen_batches": enriched_pollen,
             "breeding_crosses": enriched_crosses,
-            "seed_batches": raw_seed_batches,
+            "seed_batches": enriched_seed_batches,
+            "clone_lineage_trees": clone_lineage_trees,
             "pheno_hunts": enriched_pheno_hunts,
             "reservoirs": reservoirs_map,
             "dosing_channels": enriched_channels,
@@ -891,7 +933,13 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pollen_batches": len(enriched_pollen),
                 "breeding_crosses": len(enriched_crosses),
                 "pheno_hunts": len(enriched_pheno_hunts),
-                "seed_batches": len(raw_seed_batches),
+                "seed_batches": len(enriched_seed_batches),
+                "total_seeds_remaining": sum(
+                    int(sb.get("seed_count") or 0) for sb in enriched_seed_batches
+                ),
+                "mother_plants": sum(
+                    1 for p in plants_map.values() if p.get("is_mother")
+                ),
                 "reservoirs": len(reservoirs_map),
                 "active_fertigation": sum(
                     1 for s in fert_by_plant.values() if s.get("mode") != "off"
