@@ -1076,10 +1076,102 @@ export const PANEL_STYLES = `
   border-radius: 10px;
 }
 
+/* Seedbank stock gauge & Clone Lineage Tree (Issue #13) */
+.stock-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--igro-surface-2);
+  overflow: hidden;
+  border: 1px solid var(--igro-border);
+}
+
+.stock-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--igro-accent);
+  transition: width 0.25s ease;
+}
+
+.stock-fill.low {
+  background: var(--igro-warn);
+}
+
+.stock-fill.empty {
+  background: var(--igro-danger);
+}
+
+.lineage-tree-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lineage-tree {
+  background: var(--igro-surface);
+  border: 1px solid var(--igro-border);
+  border-radius: var(--igro-radius);
+  padding: 16px;
+  box-shadow: var(--igro-shadow);
+  overflow-x: auto;
+}
+
+.lineage-node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lineage-node-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--igro-border);
+  background: var(--igro-surface-2);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.lineage-node-card.clickable {
+  cursor: pointer;
+}
+
+.lineage-node-card.clickable:hover {
+  border-color: var(--igro-accent);
+  transform: translateX(2px);
+}
+
+.lineage-node-card.is-seed {
+  border-left: 4px solid #a16207;
+  background: rgba(161, 98, 7, 0.08);
+}
+
+.lineage-node-card.is-mother {
+  border-left: 4px solid #eab308;
+  background: rgba(234, 179, 8, 0.08);
+}
+
+.lineage-node-card.is-clone {
+  border-left: 4px solid #16a34a;
+}
+
+.lineage-children {
+  margin-left: 22px;
+  padding-left: 16px;
+  border-left: 2px dashed var(--igro-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 @media (max-width: 680px) {
   .container { padding: 14px; }
   .form-grid { grid-template-columns: 1fr; }
   .detail-photo { width: 100%; height: 210px; }
   .topbar { padding: 10px 14px; }
+  .lineage-children { margin-left: 10px; padding-left: 10px; }
 }
 `;

@@ -11,6 +11,7 @@ import {
   PHENO_STATUS_META,
   POLLEN_DONOR_META,
   REMINDER_ACTION_META,
+  SEED_TYPE_META,
   STAGE_META,
   TRAINING_METHODS,
   escapeHtml,
@@ -18,8 +19,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=0.9.0";
-import { renderLineChartSvg } from "./charts.js?v=0.9.0";
+} from "./api.js?v=1.0.0";
+import { renderLineChartSvg } from "./charts.js?v=1.0.0";
 
 function entityOptionsHtml(entities = [], selected = "", placeholder = "None") {
   const opts = [`<option value="">${escapeHtml(placeholder)}</option>`];
@@ -106,6 +107,42 @@ export function renderPlantModal(plant, state, haEntities) {
               <div class="form-field">
                 <label class="form-label">Pot Size</label>
                 <input class="input" name="pot_size" placeholder="e.g. 5 gal fabric" value="${escapeHtml(plant?.pot_size || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Expected Flower Days</label>
+                <input class="input" type="number" min="1" max="365" name="expected_flower_days" placeholder="e.g. 63" value="${plant?.expected_flower_days ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Seed Pack (Vault)</label>
+                <select class="select" name="seed_batch_id">
+                  <option value="">None / Unlinked</option>
+                  ${(state.seed_batches || []).map((sb) => `<option value="${escapeHtml(sb.id)}" ${plant?.seed_batch_id === sb.id ? "selected" : ""}>${escapeHtml(sb.name)}${sb.breeder ? ` (${escapeHtml(sb.breeder)})` : ""}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Mother Plant (if Clone)</label>
+                <select class="select" name="mother_plant_id">
+                  <option value="">None (From Seed)</option>
+                  ${(state.plants || []).filter((p) => p.id !== plant?.id).map((p) => `<option value="${escapeHtml(p.id)}" ${plant?.mother_plant_id === p.id ? "selected" : ""}>${p.is_mother ? "👑 " : ""}${escapeHtml(p.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Clone Rooting Status</label>
+                <select class="select" name="clone_rooted">
+                  <option value="" ${plant?.clone_rooted === null || plant?.clone_rooted === undefined ? "selected" : ""}>N/A or Rooting in Dome</option>
+                  <option value="1" ${plant?.clone_rooted === 1 || plant?.clone_rooted === true ? "selected" : ""}>✅ Rooted (Success)</option>
+                  <option value="0" ${plant?.clone_rooted === 0 || plant?.clone_rooted === false ? "selected" : ""}>❌ Failed to Root</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Rooting Days</label>
+                <input class="input" type="number" min="0" max="90" name="rooting_days" placeholder="e.g. 10" value="${plant?.rooting_days ?? ""}" />
+              </div>
+              <div class="form-field full">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="is_mother" ${plant?.is_mother ? "checked" : ""} />
+                  <span>👑 Flag as Mother Plant (tracks clone cuts, strike rate &amp; lineage tree)</span>
+                </label>
               </div>
               <div class="form-field">
                 <label class="form-label">Soil Moisture Sensor (HA)</label>
@@ -2360,6 +2397,256 @@ export function renderEnvClimateHistoryModal({ env, rangeHours = 24, loading = f
         <div class="modal-footer">
           <button type="button" class="btn btn-primary" data-close-modal="1">Close</button>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderSeedBatchModal(batch) {
+  const isEdit = Boolean(batch?.id);
+  const seedTypes = Object.entries(SEED_TYPE_META);
+  const purchaseDate = (batch?.purchased_at || "").slice(0, 10);
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">${isEdit ? "✏️ Edit Seed Pack" : "🌰 Add Seed Pack to Vault"}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="seed-batch-form">
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="form-field full">
+                <label class="form-label">Strain / Pack Name *</label>
+                <input class="input" name="name" required placeholder="e.g. Apple Fritter x Kush Mints" value="${escapeHtml(batch?.name || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Breeder / Seedbank</label>
+                <input class="input" name="breeder" placeholder="e.g. Humboldt Seed Co." value="${escapeHtml(batch?.breeder || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Seed Type</label>
+                <select class="select" name="seed_type">
+                  ${seedTypes.map(([k, m]) => `<option value="${k}" ${(batch?.seed_type || "feminized") === k ? "selected" : ""}>${m.icon} ${m.label}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Generation / Filial</label>
+                <select class="select" name="generation">
+                  <option value="">Unspecified</option>
+                  ${BREEDING_GENERATIONS.map((g) => `<option value="${g}" ${batch?.generation === g ? "selected" : ""}>${g}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Expected Flower Days</label>
+                <input class="input" type="number" min="1" max="365" name="expected_flower_days" placeholder="e.g. 63" value="${batch?.expected_flower_days ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Original Pack Size</label>
+                <input class="input" type="number" min="0" name="pack_size" placeholder="e.g. 10" value="${batch?.pack_size ?? (batch?.seed_count ?? 10)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Seeds Remaining *</label>
+                <input class="input" type="number" min="0" required name="seed_count" placeholder="e.g. 10" value="${batch?.seed_count ?? 10}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Mother / Female Parent</label>
+                <input class="input" name="mother_name" placeholder="e.g. Apple Fritter" value="${escapeHtml(batch?.mother_name || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Father / Pollen Parent</label>
+                <input class="input" name="father_name" placeholder="e.g. Kush Mints #11" value="${escapeHtml(batch?.father_name || "")}" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Lineage Summary</label>
+                <input class="input" name="lineage_summary" placeholder="e.g. (Sour Apple x Animal Cookies) x (Bubba Kush x Animal Mints)" value="${escapeHtml(batch?.lineage_summary || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Storage Location</label>
+                <input class="input" name="storage_location" placeholder="e.g. Mini Fridge · Drawer 2" value="${escapeHtml(batch?.storage_location || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Purchase / Harvest Date</label>
+                <input class="input" type="date" name="purchased_at" value="${escapeHtml(purchaseDate)}" />
+              </div>
+              ${isEdit ? `
+                <div class="form-field">
+                  <label class="form-label">Seeds Attempted (Germination)</label>
+                  <input class="input" type="number" min="0" name="germinated_attempted" value="${batch?.germinated_attempted ?? 0}" />
+                </div>
+                <div class="form-field">
+                  <label class="form-label">Seeds Sprouted (Succeeded)</label>
+                  <input class="input" type="number" min="0" name="germinated_succeeded" value="${batch?.germinated_succeeded ?? 0}" />
+                </div>
+              ` : ""}
+              <div class="form-field full">
+                <label class="form-label">Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Terpene expectations, pheno notes, breeder description...">${escapeHtml(batch?.notes || "")}</textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? "Save Pack" : "Add to Vault"}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderPopSeedModal(batch, state) {
+  const mediums = state.meta?.mediums || ["soil", "coco", "hydroponic", "dwc", "living_soil", "rockwool", "other"];
+  const today = new Date().toISOString().slice(0, 10);
+  const avail = batch?.seed_count ?? 0;
+  const defaultPop = avail > 0 ? Math.min(avail, 1) : 1;
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">🌱 Pop Seeds — ${escapeHtml(batch?.name || "Seed Pack")}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="pop-seed-form">
+          <div class="modal-body">
+            <div style="font-size:12px;color:var(--igro-text-muted);background:var(--igro-surface-2);padding:10px 12px;border-radius:10px;">
+              <strong>${avail}</strong> seed${avail === 1 ? "" : "s"} currently in pack${batch?.breeder ? ` · ${escapeHtml(batch.breeder)}` : ""}.
+              Popping decrements pack stock, updates germination rate %, and spawns linked plant records.
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">Seeds Popped (Attempted) *</label>
+                <input class="input" type="number" min="1" max="100" required name="seeds_popped" value="${defaultPop}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Sprouted Count (Blank = all)</label>
+                <input class="input" type="number" min="0" max="100" name="sprouted_count" placeholder="Same as popped" value="" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Plant Name Prefix</label>
+                <input class="input" name="name_prefix" placeholder="${escapeHtml(batch?.name || "Plant")}" value="${escapeHtml(batch?.name || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Environment / Tent</label>
+                <select class="select" name="environment_id">
+                  <option value="">Unassigned</option>
+                  ${(state.environments || []).map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Grow Cycle (optional)</label>
+                <select class="select" name="grow_cycle_id">
+                  <option value="">None</option>
+                  ${(state.grow_cycles || []).map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Medium</label>
+                <select class="select" name="medium">
+                  ${mediums.map((m) => `<option value="${m}" ${m === "soil" ? "selected" : ""}>${m.replace("_", " ")}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Start Date</label>
+                <input class="input" type="date" name="started_at" value="${today}" />
+              </div>
+              <div class="form-field full">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="create_plants" checked />
+                  <span>Automatically create linked Plant cards for sprouted seeds</span>
+                </label>
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Germination Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Paper towel method, 1% H2O2 soak, root riot plugs..."></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">🌱 Pop Seeds</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTakeClonesModal(plant, state) {
+  const mediums = state.meta?.mediums || ["rockwool", "coco", "hydroponic", "soil", "dwc", "living_soil", "other"];
+  const today = new Date().toISOString().slice(0, 10);
+  const nextGen = (Number(plant?.clone_generation) || 0) + 1;
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">🌿 Take Clones — ${escapeHtml(plant?.name || "Mother")}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="take-clones-form">
+          <div class="modal-body">
+            <div style="font-size:12px;color:var(--igro-text-muted);background:var(--igro-surface-2);padding:10px 12px;border-radius:10px;">
+              Spawns <strong>G${nextGen}</strong> clone plant${nextGen > 1 ? "s" : ""} linked to <strong>${escapeHtml(plant?.name || "")}</strong>${plant?.seed_batch_name ? ` (Seed Pack: ${escapeHtml(plant.seed_batch_name)})` : ""} and flags this plant as a 👑 Mother.
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">Number of Cuts *</label>
+                <input class="input" type="number" min="1" max="50" required name="count" value="2" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Cut Date</label>
+                <input class="input" type="date" name="cut_date" value="${today}" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Clone Name Prefix</label>
+                <input class="input" name="name_prefix" value="${escapeHtml(`${plant?.name || "Mother"} Cut`)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Rooting Medium</label>
+                <select class="select" name="medium">
+                  ${mediums.map((m) => `<option value="${m}" ${m === "rockwool" ? "selected" : ""}>${m.replace("_", " ")}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Destination Tent</label>
+                <select class="select" name="environment_id">
+                  <option value="">Inherit / Unassigned</option>
+                  ${(state.environments || []).map((e) => `<option value="${escapeHtml(e.id)}" ${plant?.environment_id === e.id ? "selected" : ""}>${escapeHtml(e.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Grow Cycle (optional)</label>
+                <select class="select" name="grow_cycle_id">
+                  <option value="">None</option>
+                  ${(state.grow_cycles || []).map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Rooting Status</label>
+                <select class="select" name="clone_rooted">
+                  <option value="">⏳ Rooting in Dome</option>
+                  <option value="1">✅ Already Rooted</option>
+                  <option value="0">❌ Failed</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Rooting Days (optional)</label>
+                <input class="input" type="number" min="0" max="90" name="rooting_days" placeholder="e.g. 10" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Cloning Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Clonex gel, humidity dome at 85% RH, 24°C heat mat..."></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">🌿 Take Clones</button>
+          </div>
+        </form>
       </div>
     </div>
   `;

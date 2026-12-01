@@ -100,7 +100,11 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_update_breeding_cross,
         ws_harvest_cross_seeds,
         ws_delete_breeding_cross,
+        ws_create_seed_batch,
+        ws_update_seed_batch,
+        ws_pop_seeds,
         ws_delete_seed_batch,
+        ws_take_clones,
         ws_create_pheno_hunt,
         ws_update_pheno_hunt,
         ws_delete_pheno_hunt,
@@ -160,6 +164,7 @@ async def ws_get_state(
             "pollen_batches": data.get("pollen_batches", []),
             "breeding_crosses": data.get("breeding_crosses", []),
             "seed_batches": data.get("seed_batches", []),
+            "clone_lineage_trees": data.get("clone_lineage_trees", []),
             "pheno_hunts": data.get("pheno_hunts", []),
             "reservoirs": list(data.get("reservoirs", {}).values()),
             "dosing_channels": data.get("dosing_channels", []),
@@ -1780,6 +1785,82 @@ async def ws_delete_breeding_cross(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/seed_batches/create",
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_create_seed_batch(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create a seed pack in the Seedbank / Genetics Vault."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    created = await coordinator.db.async_create_seed_batch(msg["data"])
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"seed_batch": created})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/seed_batches/update",
+        vol.Required("batch_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_update_seed_batch(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update a seed pack in the Seedbank."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_update_seed_batch(
+        msg["batch_id"], msg["data"]
+    )
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Seed pack not found")
+        return
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"seed_batch": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/seed_batches/pop",
+        vol.Required("batch_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_pop_seeds(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pop seeds from a pack, record germination rate, and spawn linked plants."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    result = await coordinator.db.async_pop_seeds(msg["batch_id"], msg["data"])
+    if result is None:
+        connection.send_error(msg["id"], "not_found", "Seed pack not found")
+        return
+    await coordinator.async_notify_structure_changed()
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/seed_batches/delete",
         vol.Required("batch_id"): str,
     }
@@ -1790,7 +1871,7 @@ async def ws_delete_seed_batch(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Delete a minted seed batch."""
+    """Delete a seed batch."""
     coordinator = _get_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
@@ -1798,6 +1879,34 @@ async def ws_delete_seed_batch(
     deleted = await coordinator.db.async_delete_seed_batch(msg["batch_id"])
     await coordinator.async_request_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/plants/take_clones",
+        vol.Required("mother_plant_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_take_clones(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Take one or more clones from a plant (flags mother & spawns G1/G2 child plants)."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    result = await coordinator.db.async_take_clones(
+        msg["mother_plant_id"], msg["data"]
+    )
+    if result is None:
+        connection.send_error(msg["id"], "not_found", "Mother plant not found")
+        return
+    await coordinator.async_notify_structure_changed()
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

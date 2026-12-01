@@ -656,3 +656,141 @@ def compute_optimal_range_pct(
         "avg": round(sum(vals) / len(vals), 2),
         "optimal_pct": optimal_pct,
     }
+
+
+def compute_germination_rate_pct(
+    attempted: int | None, succeeded: int | None
+) -> float | None:
+    """Compute germination success rate percentage (0–100)."""
+    if not attempted or attempted <= 0:
+        return None
+    succ = max(0, min(int(succeeded or 0), int(attempted)))
+    return round((succ / int(attempted)) * 100.0, 1)
+
+
+def compute_clone_stats(
+    mother_plant_id: str, plants: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Compute direct clone count, rooting strike rate %, and avg rooting days."""
+    clones = [p for p in plants if p.get("mother_plant_id") == mother_plant_id]
+    if not clones:
+        return {
+            "clone_count": 0,
+            "clone_strike_rate_pct": None,
+            "avg_rooting_days": None,
+        }
+    evaluated = [c for c in clones if c.get("clone_rooted") is not None]
+    strike_pct: float | None = None
+    if evaluated:
+        rooted_cnt = sum(1 for c in evaluated if bool(c.get("clone_rooted")))
+        strike_pct = round((rooted_cnt / len(evaluated)) * 100.0, 1)
+
+    root_days = [
+        int(c["rooting_days"])
+        for c in clones
+        if c.get("rooting_days") is not None and int(c["rooting_days"]) >= 0
+    ]
+    avg_root = round(sum(root_days) / len(root_days), 1) if root_days else None
+    return {
+        "clone_count": len(clones),
+        "clone_strike_rate_pct": strike_pct,
+        "avg_rooting_days": avg_root,
+    }
+
+
+def build_clone_lineage_trees(
+    seed_batches: list[dict[str, Any]],
+    plants: list[dict[str, Any]],
+    max_depth: int = 8,
+) -> list[dict[str, Any]]:
+    """Build cycle-safe visual lineage trees: Seed Pack -> Mother -> G1 -> G2 Clones."""
+    children_by_mother: dict[str, list[dict[str, Any]]] = {}
+    plants_by_seed: dict[str, list[dict[str, Any]]] = {}
+    plant_ids = {p["id"] for p in plants}
+
+    for p in plants:
+        mid = p.get("mother_plant_id")
+        if mid and mid in plant_ids:
+            children_by_mother.setdefault(mid, []).append(p)
+        elif p.get("seed_batch_id"):
+            plants_by_seed.setdefault(p["seed_batch_id"], []).append(p)
+
+    def _build_plant_node(
+        plant: dict[str, Any], depth: int, visited: frozenset[str]
+    ) -> dict[str, Any]:
+        pid = plant["id"]
+        next_visited = visited | {pid}
+        kids = []
+        if depth < max_depth:
+            for ch in children_by_mother.get(pid, []):
+                if ch["id"] not in next_visited:
+                    kids.append(_build_plant_node(ch, depth + 1, next_visited))
+        stats = compute_clone_stats(pid, plants)
+        harvest = plant.get("harvest") or {}
+        return {
+            "id": pid,
+            "node_type": "plant",
+            "name": plant["name"],
+            "strain": plant.get("strain"),
+            "stage": plant.get("stage"),
+            "is_mother": bool(plant.get("is_mother")),
+            "clone_generation": plant.get("clone_generation"),
+            "clone_rooted": plant.get("clone_rooted"),
+            "rooting_days": plant.get("rooting_days"),
+            "dry_weight_g": harvest.get("dry_weight_g"),
+            "is_keeper": bool(harvest.get("is_keeper")),
+            "clone_count": stats["clone_count"],
+            "clone_strike_rate_pct": stats["clone_strike_rate_pct"],
+            "avg_rooting_days": stats["avg_rooting_days"],
+            "children": kids,
+        }
+
+    trees: list[dict[str, Any]] = []
+    placed_plant_ids: set[str] = set()
+
+    def _mark_placed(node: dict[str, Any]) -> None:
+        if node.get("node_type") == "plant":
+            placed_plant_ids.add(node["id"])
+        for ch in node.get("children", []):
+            _mark_placed(ch)
+
+    # 1. Seed Pack rooted trees (that have at least 1 popped plant)
+    for sb in seed_batches:
+        root_plants = plants_by_seed.get(sb["id"], [])
+        if not root_plants:
+            continue
+        p_nodes = [_build_plant_node(p, 1, frozenset()) for p in root_plants]
+        for pn in p_nodes:
+            _mark_placed(pn)
+        trees.append(
+            {
+                "id": sb["id"],
+                "node_type": "seed_batch",
+                "name": sb["name"],
+                "breeder": sb.get("breeder"),
+                "generation": sb.get("generation"),
+                "seed_type": sb.get("seed_type"),
+                "seed_count": sb.get("seed_count"),
+                "pack_size": sb.get("pack_size"),
+                "germination_rate_pct": compute_germination_rate_pct(
+                    sb.get("germinated_attempted"), sb.get("germinated_succeeded")
+                ),
+                "children": p_nodes,
+            }
+        )
+
+    # 2. Standalone Mother plants (not linked to a seed pack) that have clones or is_mother=True
+    for p in plants:
+        if p["id"] in placed_plant_ids:
+            continue
+        has_valid_mother = bool(
+            p.get("mother_plant_id") and p["mother_plant_id"] in plant_ids
+        )
+        if has_valid_mother:
+            continue
+        if bool(p.get("is_mother")) or children_by_mother.get(p["id"]):
+            node = _build_plant_node(p, 0, frozenset())
+            _mark_placed(node)
+            trees.append(node)
+
+    return trees

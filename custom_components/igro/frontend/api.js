@@ -46,6 +46,15 @@ export const BREEDING_GENERATIONS = [
   "F1", "F2", "F3", "F4", "S1", "BX1", "BX2", "IX", "Polyhybrid", "Landrace", "Other",
 ];
 
+export const SEED_TYPE_META = {
+  feminized:  { label: "Feminized",  icon: "♀️", cls: "badge-ok" },
+  regular:    { label: "Regular",    icon: "⚧️", cls: "badge-info" },
+  autoflower: { label: "Autoflower", icon: "⚡", cls: "badge-warn" },
+  fast:       { label: "Fast Version", icon: "⏱️", cls: "badge-info" },
+  cbd:        { label: "CBD / Hemp", icon: "💚", cls: "badge-ok" },
+  landrace:   { label: "Landrace",   icon: "🌍", cls: "badge-muted" },
+};
+
 export const DOSING_ROLE_META = {
   silica:   { label: "Silica",     icon: "🪨", order: 10 },
   cal_mag:  { label: "Cal-Mag",    icon: "🦴", order: 20 },
@@ -498,8 +507,24 @@ export class IGroApi {
     return this.hass.callWS({ type: "igro/crosses/delete", cross_id });
   }
 
+  async createSeedBatch(data) {
+    return this.hass.callWS({ type: "igro/seed_batches/create", data });
+  }
+
+  async updateSeedBatch(batch_id, data) {
+    return this.hass.callWS({ type: "igro/seed_batches/update", batch_id, data });
+  }
+
+  async popSeeds(batch_id, data) {
+    return this.hass.callWS({ type: "igro/seed_batches/pop", batch_id, data });
+  }
+
   async deleteSeedBatch(batch_id) {
     return this.hass.callWS({ type: "igro/seed_batches/delete", batch_id });
+  }
+
+  async takeClones(mother_plant_id, data) {
+    return this.hass.callWS({ type: "igro/plants/take_clones", mother_plant_id, data });
   }
 
   async createPhenoHunt(data) {
