@@ -200,8 +200,9 @@ async def test_take_clones_multigeneration_and_lineage_trees(tmp_path: Path) -> 
         {"name": "Forum Cut", "strain": "GSC", "is_mother": True}
     )
 
-    all_batches = await db.async_list_seed_batches()
-    all_plants = await db.async_list_plants()
+    snap = await db.async_get_snapshot()
+    all_batches = snap["seed_batches"]
+    all_plants = snap["plants"]
     trees = build_clone_lineage_trees(all_batches, all_plants)
     assert len(trees) == 2
 
