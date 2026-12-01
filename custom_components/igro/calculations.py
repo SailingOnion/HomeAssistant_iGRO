@@ -625,10 +625,11 @@ def compute_optimal_range_pct(
         }
 
     vals = [v for _, v in valid]
-    in_range = (
-        lambda v: (target_min is None or v >= target_min)
-        and (target_max is None or v <= target_max)
-    )
+
+    def in_range(v: float) -> bool:
+        return (target_min is None or v >= target_min) and (
+            target_max is None or v <= target_max
+        )
 
     optimal_pct: float | None = None
     if target_min is not None or target_max is not None:
