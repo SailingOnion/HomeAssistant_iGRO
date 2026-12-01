@@ -3928,3 +3928,46 @@ class IGroDatabase:
                 if row:
                     updated.append(dict(row))
         return updated
+
+    async def async_get_plant_analytics_inputs(
+        self, plant_id: str, since_iso: str | None = None
+    ) -> dict[str, Any]:
+        """Fetch completed logs and stage history for a plant's analytics charts."""
+        return await self._run(
+            self._get_plant_analytics_inputs_sync, plant_id, since_iso
+        )
+
+    def _get_plant_analytics_inputs_sync(
+        self, plant_id: str, since_iso: str | None
+    ) -> dict[str, Any]:
+        with self._connect() as conn:
+            if since_iso:
+                log_rows = conn.execute(
+                    """
+                    SELECT * FROM logs
+                    WHERE plant_id = ? AND status = 'completed' AND logged_at >= ?
+                    ORDER BY logged_at ASC, created_at ASC
+                    """,
+                    (plant_id, since_iso),
+                ).fetchall()
+            else:
+                log_rows = conn.execute(
+                    """
+                    SELECT * FROM logs
+                    WHERE plant_id = ? AND status = 'completed'
+                    ORDER BY logged_at ASC, created_at ASC
+                    """,
+                    (plant_id,),
+                ).fetchall()
+            stage_rows = conn.execute(
+                """
+                SELECT * FROM stage_history
+                WHERE plant_id = ?
+                ORDER BY started_at ASC
+                """,
+                (plant_id,),
+            ).fetchall()
+            return {
+                "logs": [_deserialize_log(r) for r in log_rows],
+                "stage_history": [dict(r) for r in stage_rows],
+            }

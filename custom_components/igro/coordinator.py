@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -343,8 +344,18 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if humidity_alert:
                 alerts_count += 1
 
+            vpd_entity_id: str | None = None
+            try:
+                ent_reg = er.async_get(self.hass)
+                vpd_entity_id = ent_reg.async_get_entity_id(
+                    "sensor", DOMAIN, f"{DOMAIN}_env_{eid}_vpd"
+                )
+            except Exception:  # noqa: BLE001
+                vpd_entity_id = None
+
             envs_map[eid] = {
                 **env,
+                "vpd_entity_id": vpd_entity_id,
                 "temperature_c": temp_c,
                 "temperature_raw": raw_temp,
                 "temperature_unit": temp_unit or "°C",

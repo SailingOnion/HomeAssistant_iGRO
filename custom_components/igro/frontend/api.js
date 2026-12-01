@@ -603,6 +603,28 @@ export class IGroApi {
     return this.hass.callWS(payload);
   }
 
+  async getPlantAnalytics(plant_id, days = null) {
+    const payload = { type: "igro/analytics/plant", plant_id };
+    if (days !== null) payload.days = days;
+    return this.hass.callWS(payload);
+  }
+
+  async getHaHistory(entity_ids = [], hours = 24) {
+    const valid = entity_ids.filter(Boolean);
+    if (!valid.length) return {};
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 3600 * 1000);
+    return this.hass.callWS({
+      type: "history/history_during_period",
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      entity_ids: valid,
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    });
+  }
+
   async uploadPhoto(formData) {
     const url = "/api/igro/photos/upload";
     let resp;

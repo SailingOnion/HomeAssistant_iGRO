@@ -8,6 +8,7 @@ from typing import Any
 
 from .const import (
     DEFAULT_LEAF_TEMP_OFFSET_C,
+    STAGE_LABELS,
     STAGE_VPD_TARGETS,
     VPD_STATUS_HIGH,
     VPD_STATUS_LOW,
@@ -446,4 +447,212 @@ def build_pedigree_tree(
             cross.get("father_name"),
             pollen_batch_id=cross.get("pollen_batch_id"),
         ),
+    }
+
+
+CM_PER_INCH = 2.54
+
+
+def build_plant_analytics(
+    logs: list[dict[str, Any]],
+    stage_history: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build chronological chart series & summary metrics for a plant."""
+    ordered_logs = sorted(logs, key=lambda item: item.get("logged_at") or "")
+    ordered_stages = sorted(
+        stage_history, key=lambda item: item.get("started_at") or ""
+    )
+
+    height_series: list[dict[str, Any]] = []
+    ph_series: list[dict[str, Any]] = []
+    ec_series: list[dict[str, Any]] = []
+    water_series: list[dict[str, Any]] = []
+
+    for lg in ordered_logs:
+        if lg.get("status") == "planned":
+            continue
+        ts = lg.get("logged_at")
+        if not ts:
+            continue
+        if lg.get("height_cm") is not None:
+            h_cm = float(lg["height_cm"])
+            height_series.append(
+                {
+                    "ts": ts,
+                    "cm": round(h_cm, 2),
+                    "in": round(h_cm / CM_PER_INCH, 2),
+                }
+            )
+        if lg.get("ph") is not None or lg.get("runoff_ph") is not None:
+            ph_series.append(
+                {
+                    "ts": ts,
+                    "input_ph": (
+                        round(float(lg["ph"]), 2) if lg.get("ph") is not None else None
+                    ),
+                    "runoff_ph": (
+                        round(float(lg["runoff_ph"]), 2)
+                        if lg.get("runoff_ph") is not None
+                        else None
+                    ),
+                }
+            )
+        if (
+            lg.get("ec") is not None
+            or lg.get("runoff_ec") is not None
+            or lg.get("ppm") is not None
+        ):
+            ec_series.append(
+                {
+                    "ts": ts,
+                    "input_ec": (
+                        round(float(lg["ec"]), 2) if lg.get("ec") is not None else None
+                    ),
+                    "runoff_ec": (
+                        round(float(lg["runoff_ec"]), 2)
+                        if lg.get("runoff_ec") is not None
+                        else None
+                    ),
+                    "ppm": (
+                        round(float(lg["ppm"]), 1)
+                        if lg.get("ppm") is not None
+                        else None
+                    ),
+                }
+            )
+        if lg.get("water_volume_ml") is not None and float(lg["water_volume_ml"]) > 0:
+            water_series.append(
+                {
+                    "ts": ts,
+                    "volume_ml": round(float(lg["water_volume_ml"]), 1),
+                    "log_type": lg.get("log_type") or "water",
+                }
+            )
+
+    stage_markers = [
+        {
+            "ts": st["started_at"],
+            "stage": st["stage"],
+            "label": STAGE_LABELS.get(st["stage"], st["stage"].title()),
+        }
+        for st in ordered_stages
+        if st.get("started_at")
+    ]
+
+    # Summary KPIs
+    growth_rate_cm_day: float | None = None
+    if len(height_series) >= 2:
+        first_dt = parse_iso_datetime(height_series[0]["ts"])
+        last_dt = parse_iso_datetime(height_series[-1]["ts"])
+        if first_dt and last_dt:
+            span_days = (last_dt - first_dt).total_seconds() / 86400.0
+            if span_days >= 0.25:
+                growth_rate_cm_day = round(
+                    (height_series[-1]["cm"] - height_series[0]["cm"]) / span_days, 2
+                )
+
+    in_ph_vals = [p["input_ph"] for p in ph_series if p["input_ph"] is not None]
+    out_ph_vals = [p["runoff_ph"] for p in ph_series if p["runoff_ph"] is not None]
+    in_ec_vals = [p["input_ec"] for p in ec_series if p["input_ec"] is not None]
+    out_ec_vals = [p["runoff_ec"] for p in ec_series if p["runoff_ec"] is not None]
+
+    total_water_ml = round(sum(w["volume_ml"] for w in water_series), 1)
+    avg_water_ml = (
+        round(total_water_ml / len(water_series), 1) if water_series else None
+    )
+    avg_water_interval_days: float | None = None
+    if len(water_series) >= 2:
+        dts = [parse_iso_datetime(w["ts"]) for w in water_series]
+        valid_dts = [d for d in dts if d is not None]
+        if len(valid_dts) >= 2:
+            gaps = [
+                (valid_dts[i + 1] - valid_dts[i]).total_seconds() / 86400.0
+                for i in range(len(valid_dts) - 1)
+                if valid_dts[i + 1] >= valid_dts[i]
+            ]
+            if gaps:
+                avg_water_interval_days = round(sum(gaps) / len(gaps), 1)
+
+    return {
+        "height": height_series,
+        "ph": ph_series,
+        "ec": ec_series,
+        "water_volume": water_series,
+        "stage_markers": stage_markers,
+        "summary": {
+            "latest_height_cm": height_series[-1]["cm"] if height_series else None,
+            "growth_rate_cm_day": growth_rate_cm_day,
+            "avg_input_ph": (
+                round(sum(in_ph_vals) / len(in_ph_vals), 2) if in_ph_vals else None
+            ),
+            "avg_runoff_ph": (
+                round(sum(out_ph_vals) / len(out_ph_vals), 2) if out_ph_vals else None
+            ),
+            "avg_input_ec": (
+                round(sum(in_ec_vals) / len(in_ec_vals), 2) if in_ec_vals else None
+            ),
+            "avg_runoff_ec": (
+                round(sum(out_ec_vals) / len(out_ec_vals), 2) if out_ec_vals else None
+            ),
+            "total_water_ml": total_water_ml,
+            "avg_water_ml": avg_water_ml,
+            "watering_count": len(water_series),
+            "avg_water_interval_days": avg_water_interval_days,
+        },
+    }
+
+
+def compute_optimal_range_pct(
+    samples: list[tuple[float, float]],
+    target_min: float | None,
+    target_max: float | None,
+) -> dict[str, Any]:
+    """Compute time-weighted % of samples within [target_min, target_max] plus stats.
+
+    `samples` is a list of `(epoch_seconds, value)` tuples.
+    """
+    valid = sorted(
+        [(float(ts), float(val)) for ts, val in samples if val is not None],
+        key=lambda item: item[0],
+    )
+    if not valid:
+        return {
+            "count": 0,
+            "min": None,
+            "max": None,
+            "avg": None,
+            "optimal_pct": None,
+        }
+
+    vals = [v for _, v in valid]
+
+    def in_range(v: float) -> bool:
+        return (target_min is None or v >= target_min) and (
+            target_max is None or v <= target_max
+        )
+
+    optimal_pct: float | None = None
+    if target_min is not None or target_max is not None:
+        if len(valid) == 1:
+            optimal_pct = 100.0 if in_range(valid[0][1]) else 0.0
+        else:
+            total_dt = 0.0
+            opt_dt = 0.0
+            for i in range(len(valid) - 1):
+                dt = max(0.0, valid[i + 1][0] - valid[i][0])
+                total_dt += dt
+                if in_range(valid[i][1]):
+                    opt_dt += dt
+            if total_dt > 0:
+                optimal_pct = round((opt_dt / total_dt) * 100.0, 1)
+            else:
+                hits = sum(1 for v in vals if in_range(v))
+                optimal_pct = round((hits / len(vals)) * 100.0, 1)
+
+    return {
+        "count": len(valid),
+        "min": round(min(vals), 2),
+        "max": round(max(vals), 2),
+        "avg": round(sum(vals) / len(vals), 2),
+        "optimal_pct": optimal_pct,
     }
