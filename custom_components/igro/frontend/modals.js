@@ -19,8 +19,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.0.0";
-import { renderLineChartSvg } from "./charts.js?v=1.0.0";
+} from "./api.js?v=1.1.0";
+import { renderLineChartSvg } from "./charts.js?v=1.1.0";
 
 function entityOptionsHtml(entities = [], selected = "", placeholder = "None") {
   const opts = [`<option value="">${escapeHtml(placeholder)}</option>`];
@@ -240,7 +240,7 @@ export function renderEnvironmentModal(env, state, haEntities) {
                 </select>
               </div>
               <div class="form-field">
-                <label class="form-label">Grow Light Entity</label>
+                <label class="form-label">Grow Light Switch / Entity</label>
                 <select class="select" name="light_entity_id">
                   ${entityOptionsHtml(haEntities.controls, env?.light_entity_id, "None")}
                 </select>
@@ -256,6 +256,44 @@ export function renderEnvironmentModal(env, state, haEntities) {
                 <select class="select" name="humidifier_entity_id">
                   ${entityOptionsHtml(haEntities.controls, env?.humidifier_entity_id, "None")}
                 </select>
+              </div>
+
+              <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">💡 Automated Light On/Off Schedule (Controls Grow Light Entity)</div>
+
+              <div class="form-field full">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="light_schedule_enabled" ${env?.light_schedule_enabled ? "checked" : ""} />
+                  <span>Enable automated light switch timer (turns bound Grow Light Entity on &amp; off)</span>
+                </label>
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Quick Photoperiod Presets</label>
+                <div class="chip-selector">
+                  ${["24/0", "20/4", "18/6", "12/12", "0/24"]
+                    .map(
+                      (preset) =>
+                        `<button type="button" class="chip-opt ${(env?.light_schedule || "18/6") === preset ? "selected" : ""}" data-light-preset="${preset}">${preset}</button>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lights On Time (Local)</label>
+                <input class="input" type="time" name="light_on_time" value="${escapeHtml(env?.light_on_time || "06:00")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lights Off Time (Local)</label>
+                <input class="input" type="time" name="light_off_time" value="${escapeHtml(env?.light_off_time || "00:00")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">High-Temp Safety Cutoff (°C)</label>
+                <input class="input" type="number" step="0.5" min="20" max="50" name="light_high_temp_cutoff_c" placeholder="Optional (e.g. 32)" value="${env?.light_high_temp_cutoff_c ?? ""}" />
+              </div>
+              <div class="form-field" style="justify-content:center;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-top:16px;">
+                  <input type="checkbox" name="light_auto_stage_flip" ${env?.light_auto_stage_flip ? "checked" : ""} />
+                  <span>Auto-flip 18/6 ↔ 12/12 on Stage</span>
+                </label>
               </div>
 
               <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">🎯 Target Alert Ranges (optional — VPD auto-adapts to plant stage if blank)</div>
@@ -2647,6 +2685,171 @@ export function renderTakeClonesModal(plant, state) {
             <button type="submit" class="btn btn-primary">🌿 Take Clones</button>
           </div>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+function fmtMinsCountdown(mins) {
+  if (mins === null || mins === undefined) return "";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h <= 0) return `${m}m`;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+export function renderLightControlModal(env) {
+  const ls = env.light_schedule_state || {};
+  const enabled = Boolean(env.light_schedule_enabled);
+  const onTime = ls.on_time || env.light_on_time || "06:00";
+  const offTime = ls.off_time || env.light_off_time || "00:00";
+  const photoperiod = ls.photoperiod || env.light_schedule || "18/6";
+  const nextLabel =
+    ls.next_transition_action && ls.minutes_to_transition !== null && ls.minutes_to_transition !== undefined
+      ? `Turns ${ls.next_transition_action.toUpperCase()} in ${fmtMinsCountdown(ls.minutes_to_transition)}`
+      : photoperiod === "24/0"
+      ? "Always ON (24/0)"
+      : photoperiod === "0/24"
+      ? "Always OFF (0/24)"
+      : "—";
+
+  const phaseBadges = {
+    day: `<span class="badge badge-warn">☀️ Lights On (Scheduled)</span>`,
+    night: `<span class="badge badge-muted">🌙 Dark Period (Scheduled)</span>`,
+    override_on: `<span class="badge badge-info">⚡ Override: Forced ON</span>`,
+    override_off: `<span class="badge badge-info">⚡ Override: Forced OFF</span>`,
+    paused: `<span class="badge badge-warn">⏸ Schedule Paused</span>`,
+    thermal_cutoff: `<span class="badge badge-danger">🔥 High-Temp Safety Cutoff</span>`,
+    disabled: `<span class="badge badge-muted">⏹ Timer Disabled</span>`,
+  };
+  const phaseBadge = phaseBadges[ls.phase || "disabled"] || phaseBadges.disabled;
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:560px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">💡 Light Timer — ${escapeHtml(env.name)}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <div class="modal-body">
+          ${
+            !env.light_entity_id
+              ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid var(--igro-warn);font-size:12px;">
+                  ⚠️ No <strong>Grow Light Switch / Entity</strong> is linked to this environment yet. Click <strong>✏️ Edit</strong> on the environment card to bind your Home Assistant <code>switch.*</code> or <code>light.*</code> entity.
+                </div>`
+              : ""
+          }
+          ${
+            ls.in_flowering_dark_period
+              ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.12);border:1px solid var(--igro-danger);font-size:12px;">
+                  ⚠️ <strong>Flowering Dark Period Active:</strong> Plants in this tent are flowering and currently in their dark cycle. Forcing lights ON during dark hours can cause plant stress or hermaphroditism.
+                </div>`
+              : ""
+          }
+
+          <div class="stat-chips" style="grid-template-columns:repeat(3, 1fr);">
+            <div class="stat-chip">
+              <div class="stat-chip-label">HA Switch State</div>
+              <div class="stat-chip-val">${env.light_state ? escapeHtml(env.light_state.toUpperCase()) : "—"}</div>
+            </div>
+            <div class="stat-chip">
+              <div class="stat-chip-label">Photoperiod</div>
+              <div class="stat-chip-val">${escapeHtml(photoperiod)}</div>
+            </div>
+            <div class="stat-chip">
+              <div class="stat-chip-label">Next Switch</div>
+              <div class="stat-chip-val" style="font-size:12px;">${escapeHtml(nextLabel)}</div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${phaseBadge}
+              ${env.light_entity_id ? `<span style="font-size:11px;color:var(--igro-text-muted);">${escapeHtml(env.light_entity_id)}</span>` : ""}
+            </div>
+            <button type="button" class="btn btn-sm ${enabled ? "" : "btn-primary"}" id="btn-light-toggle-enabled">
+              ${enabled ? "⏹ Disable Timer" : "▶️ Enable Timer"}
+            </button>
+          </div>
+
+          <form id="light-schedule-quick-form" style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:10px;border:1px solid var(--igro-border);">
+            <div style="font-weight:700;font-size:13px;">⏰ Schedule Window</div>
+            <div class="chip-selector">
+              ${["24/0", "20/4", "18/6", "12/12", "0/24"]
+                .map(
+                  (preset) =>
+                    `<button type="button" class="chip-opt ${photoperiod === preset ? "selected" : ""}" data-light-preset="${preset}">${preset}</button>`
+                )
+                .join("")}
+            </div>
+            <input type="hidden" name="light_schedule" value="${escapeHtml(photoperiod)}" />
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">Lights On Time</label>
+                <input class="input" type="time" name="light_on_time" value="${escapeHtml(onTime)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lights Off Time</label>
+                <input class="input" type="time" name="light_off_time" value="${escapeHtml(offTime)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">High-Temp Cutoff (°C)</label>
+                <input class="input" type="number" step="0.5" min="20" max="50" name="light_high_temp_cutoff_c" placeholder="Optional" value="${env.light_high_temp_cutoff_c ?? ""}" />
+              </div>
+              <div class="form-field" style="justify-content:center;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;margin-top:16px;">
+                  <input type="checkbox" name="light_auto_stage_flip" ${env.light_auto_stage_flip ? "checked" : ""} />
+                  <span>Auto-flip 18/6 ↔ 12/12</span>
+                </label>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-sm btn-primary">💾 Save Schedule</button>
+            </div>
+          </form>
+
+          <form id="light-override-form" style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:10px;border:1px solid var(--igro-border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-weight:700;font-size:13px;">⚡ Manual Override / Maintenance</span>
+              ${
+                ls.override_active
+                  ? `<button type="button" class="btn btn-sm btn-primary" id="btn-light-resume">▶️ Resume Schedule</button>`
+                  : ""
+              }
+            </div>
+            ${
+              ls.override_active
+                ? `<div style="font-size:12px;color:var(--igro-text-muted);">Active override: <strong>${escapeHtml(ls.override_mode)}</strong>${ls.override_until ? ` until ${formatDateTime(ls.override_until)}` : " (indefinite)"}</div>`
+                : ""
+            }
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">Override Action</label>
+                <select class="select" name="mode">
+                  <option value="force_on">☀️ Force Lights ON</option>
+                  <option value="force_off">🌙 Force Lights OFF</option>
+                  <option value="pause">⏸ Pause Schedule (Manual)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Duration</label>
+                <select class="select" name="duration">
+                  <option value="30">30 minutes</option>
+                  <option value="60" selected>1 hour</option>
+                  <option value="120">2 hours</option>
+                  <option value="next_cycle">Until next on/off transition</option>
+                  <option value="indefinite">Indefinite (until resumed)</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-sm">⚡ Apply Override</button>
+            </div>
+          </form>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="1">Close</button>
+        </div>
       </div>
     </div>
   `;

@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 DOMAIN = "igro"
-PLATFORMS = ["sensor", "binary_sensor", "select", "number", "button", "calendar", "todo"]
+PLATFORMS = [
+    "sensor",
+    "binary_sensor",
+    "switch",
+    "select",
+    "number",
+    "button",
+    "calendar",
+    "todo",
+]
 
 # Configuration keys
 CONF_DB_PATH = "db_path"
@@ -202,6 +211,7 @@ EVENT_FERTIGATION_SHOT = f"{DOMAIN}_fertigation_shot"
 EVENT_FERTIGATION_EMERGENCY_STOP = f"{DOMAIN}_fertigation_emergency_stop"
 EVENT_DOSING_RUN_COMPLETED = f"{DOMAIN}_dosing_run_completed"
 EVENT_DOSING_SAFETY_ABORT = f"{DOMAIN}_dosing_safety_abort"
+EVENT_LIGHT_SCHEDULE_TOGGLED = f"{DOMAIN}_light_schedule_toggled"
 
 # Services
 SERVICE_LOG_ACTION = "log_action"
@@ -216,6 +226,17 @@ SERVICE_FERTIGATE_PLANT = "fertigate_plant"
 SERVICE_MIX_RESERVOIR_BATCH = "mix_reservoir_batch"
 SERVICE_DOSE_CHANNEL = "dose_channel"
 SERVICE_EMERGENCY_STOP = "emergency_stop"
+SERVICE_SET_LIGHT_SCHEDULE = "set_light_schedule"
+SERVICE_OVERRIDE_LIGHT = "override_light"
+
+# Light schedule presets (label -> on_hours)
+LIGHT_SCHEDULE_PRESETS: dict[str, int] = {
+    "24/0": 24,
+    "20/4": 20,
+    "18/6": 18,
+    "12/12": 12,
+    "0/24": 0,
+}
 
 # Allowed photo MIME types / extensions
 ALLOWED_IMAGE_EXTENSIONS: set[str] = {".jpg", ".jpeg", ".png", ".webp", ".gif"}

@@ -55,6 +55,8 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_list_ha_entities,
         ws_create_environment,
         ws_update_environment,
+        ws_set_light_schedule,
+        ws_override_light,
         ws_delete_environment,
         ws_create_plant,
         ws_update_plant,
@@ -321,7 +323,69 @@ async def ws_update_environment(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Environment not found")
         return
+    coordinator.clear_light_dispatch_throttle(msg["environment_id"])
     await coordinator.async_notify_structure_changed()
+    connection.send_result(msg["id"], {"environment": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/environments/set_light_schedule",
+        vol.Required("environment_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_set_light_schedule(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update an environment's automated light schedule and apply immediately."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_set_light_schedule(
+        msg["environment_id"], msg["data"]
+    )
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Environment not found")
+        return
+    coordinator.clear_light_dispatch_throttle(msg["environment_id"])
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"environment": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/environments/light_override",
+        vol.Required("environment_id"): str,
+        vol.Optional("mode"): vol.Any(str, None),
+        vol.Optional("duration_minutes"): vol.Any(int, None),
+        vol.Optional("until_next_cycle", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_override_light(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Set or clear a temporary/manual light schedule override."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.async_set_light_override(
+        msg["environment_id"],
+        msg.get("mode"),
+        duration_minutes=msg.get("duration_minutes"),
+        until_next_cycle=bool(msg.get("until_next_cycle", False)),
+    )
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Environment not found")
+        return
     connection.send_result(msg["id"], {"environment": updated})
 
 

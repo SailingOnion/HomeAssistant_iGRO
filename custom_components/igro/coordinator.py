@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 import logging
 from pathlib import Path
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -13,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .calculations import (
     build_clone_lineage_trees,
@@ -24,7 +26,9 @@ from .calculations import (
     compute_harvest_metrics,
     compute_pheno_overall_score,
     compute_plant_day_metrics,
+    compute_stage_target_light_hours,
     days_since,
+    evaluate_light_schedule,
     evaluate_range_status,
     get_effective_vpd_targets,
     parse_iso_datetime,
@@ -35,6 +39,7 @@ from .const import (
     ACTIVE_STAGES,
     DEFAULT_LEAF_TEMP_OFFSET_C,
     DOMAIN,
+    EVENT_LIGHT_SCHEDULE_TOGGLED,
     EVENT_REMINDER_DUE,
     EVENT_STAGE_CHANGED,
     SIGNAL_ENTITIES_CHANGED,
@@ -72,7 +77,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(seconds=60),
+            update_interval=timedelta(seconds=30),
         )
         self.entry = entry
         self.db = db
@@ -80,6 +85,106 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.fertigation = IGroFertigationController(hass, self)
         self._tracked_entities: set[str] = set()
         self._unsub_state_listener: CALLBACK_TYPE | None = None
+        self._thermal_cutoff_active: dict[str, bool] = {}
+        self._last_light_dispatch: dict[str, tuple[str, float]] = {}
+
+    def clear_light_dispatch_throttle(self, env_id: str) -> None:
+        """Allow immediate HA light switch dispatch on next refresh."""
+        self._last_light_dispatch.pop(env_id, None)
+
+    async def async_set_light_override(
+        self,
+        env_id: str,
+        mode: str | None,
+        *,
+        duration_minutes: int | None = None,
+        until_next_cycle: bool = False,
+    ) -> dict[str, Any] | None:
+        """Set or clear a manual light schedule override and apply immediately."""
+        until_iso: str | None = None
+        if mode in ("force_on", "force_off", "pause"):
+            if until_next_cycle:
+                cur_env = (self.data or {}).get("environments", {}).get(env_id)
+                if cur_env is None:
+                    cur_env = await self.db.async_get_environment(env_id)
+                if cur_env is not None:
+                    ev = evaluate_light_schedule(cur_env, dt_util.now())
+                    until_iso = ev.get("next_transition_at")
+            elif duration_minutes is not None and duration_minutes > 0:
+                until_dt = datetime.now(UTC) + timedelta(minutes=int(duration_minutes))
+                until_iso = until_dt.replace(microsecond=0).isoformat()
+
+        updated = await self.db.async_set_light_override(env_id, mode, until_iso)
+        if updated is None:
+            return None
+        self.clear_light_dispatch_throttle(env_id)
+        await self.async_request_refresh()
+        return updated
+
+    async def _async_reconcile_light_schedule(
+        self, env: dict[str, Any], light_eval: dict[str, Any]
+    ) -> None:
+        """Ensure an environment's bound HA light switch matches its schedule."""
+        eid = env["id"]
+        if light_eval.get("override_expired"):
+            await self.db.async_set_light_override(eid, None, None)
+
+        if not light_eval.get("enabled"):
+            return
+        entity_id = env.get("light_entity_id")
+        target = light_eval.get("target_state")
+        if not entity_id or target not in ("on", "off"):
+            return
+
+        actual = self._read_raw_state(entity_id)
+        if actual == target:
+            return
+
+        now_mono = time.monotonic()
+        last = self._last_light_dispatch.get(eid)
+        if last and last[0] == target and (now_mono - last[1]) < 45.0:
+            return
+
+        self._last_light_dispatch[eid] = (target, now_mono)
+        domain = entity_id.split(".", 1)[0] if "." in entity_id else "homeassistant"
+        svc_domain = (
+            domain if domain in ("switch", "light", "input_boolean", "fan") else "homeassistant"
+        )
+        service = f"turn_{target}"
+        try:
+            await self.hass.services.async_call(
+                svc_domain,
+                service,
+                {"entity_id": entity_id},
+                blocking=False,
+            )
+            phase = light_eval.get("phase") or "schedule"
+            reason = (
+                "thermal_cutoff"
+                if phase == "thermal_cutoff"
+                else "override"
+                if phase in ("override_on", "override_off")
+                else "schedule"
+            )
+            self.hass.bus.async_fire(
+                EVENT_LIGHT_SCHEDULE_TOGGLED,
+                {
+                    "environment_id": eid,
+                    "environment_name": env.get("name"),
+                    "entity_id": entity_id,
+                    "state": target,
+                    "reason": reason,
+                    "photoperiod": light_eval.get("photoperiod"),
+                },
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "iGro: failed to call %s.%s for %s: %s",
+                svc_domain,
+                service,
+                entity_id,
+                err,
+            )
 
     def _read_float_state(self, entity_id: str | None) -> tuple[float | None, str | None]:
         """Read numeric state and unit_of_measurement from a bound HA entity."""
@@ -356,8 +461,36 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception:  # noqa: BLE001
                 vpd_entity_id = None
 
+            # Stage-aware auto photoperiod flip (optional, opt-in per environment)
+            env_eff = env
+            if env_eff.get("light_schedule_enabled") and env_eff.get(
+                "light_auto_stage_flip"
+            ):
+                target_hrs = compute_stage_target_light_hours(active_env_plants)
+                if target_hrs is not None:
+                    cur_eval = evaluate_light_schedule(env_eff, dt_util.now())
+                    if cur_eval.get("on_hours") != float(target_hrs):
+                        flipped = await self.db.async_set_light_schedule(
+                            eid, {"on_hours": target_hrs}
+                        )
+                        if flipped is not None:
+                            env_eff = flipped
+                            self.clear_light_dispatch_throttle(eid)
+
+            light_eval = evaluate_light_schedule(
+                env_eff,
+                dt_util.now(),
+                temp_c=temp_c,
+                prev_thermal_cutoff=self._thermal_cutoff_active.get(eid, False),
+                active_plants=active_env_plants,
+            )
+            self._thermal_cutoff_active[eid] = light_eval["thermal_cutoff_active"]
+
             envs_map[eid] = {
-                **env,
+                **env_eff,
+                "light_schedule_enabled": bool(env_eff.get("light_schedule_enabled")),
+                "light_auto_stage_flip": bool(env_eff.get("light_auto_stage_flip")),
+                "light_schedule_state": light_eval,
                 "vpd_entity_id": vpd_entity_id,
                 "temperature_c": temp_c,
                 "temperature_raw": raw_temp,
@@ -366,10 +499,10 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "vpd_kpa": vpd_kpa,
                 "dew_point_c": dew_point_c,
                 "co2": co2,
-                "light_state": self._read_raw_state(env.get("light_entity_id")),
-                "exhaust_state": self._read_raw_state(env.get("exhaust_entity_id")),
+                "light_state": self._read_raw_state(env_eff.get("light_entity_id")),
+                "exhaust_state": self._read_raw_state(env_eff.get("exhaust_entity_id")),
                 "humidifier_state": self._read_raw_state(
-                    env.get("humidifier_entity_id")
+                    env_eff.get("humidifier_entity_id")
                 ),
                 "effective_vpd_min": vpd_min,
                 "effective_vpd_max": vpd_max,
@@ -383,6 +516,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "total_plant_count": len(env_plants),
                 "plant_ids": [p["id"] for p in env_plants],
             }
+            await self._async_reconcile_light_schedule(envs_map[eid], light_eval)
 
         # Attach photo URLs to recent_photos
         recent_photos = [

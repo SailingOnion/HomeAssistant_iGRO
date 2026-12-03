@@ -160,6 +160,48 @@ ENVIRONMENT_SENSORS: tuple[IGroSensorDesc, ...] = (
         value_fn=lambda e: e.get("plant_count", 0),
         attrs_fn=lambda e: {"light_schedule": e.get("light_schedule")},
     ),
+    IGroSensorDesc(
+        key="photoperiod",
+        name="Photoperiod",
+        icon="mdi:sun-clock",
+        value_fn=lambda e: (
+            (e.get("light_schedule_state") or {}).get("photoperiod")
+            or e.get("light_schedule")
+        ),
+        attrs_fn=lambda e: {
+            "schedule_enabled": bool(e.get("light_schedule_enabled")),
+            "light_entity_id": e.get("light_entity_id"),
+            "light_state": e.get("light_state"),
+            "phase": (e.get("light_schedule_state") or {}).get("phase"),
+            "on_time": (e.get("light_schedule_state") or {}).get("on_time")
+            or e.get("light_on_time"),
+            "off_time": (e.get("light_schedule_state") or {}).get("off_time")
+            or e.get("light_off_time"),
+            "on_hours": (e.get("light_schedule_state") or {}).get("on_hours"),
+            "off_hours": (e.get("light_schedule_state") or {}).get("off_hours"),
+            "target_state": (e.get("light_schedule_state") or {}).get("target_state"),
+            "override_active": (e.get("light_schedule_state") or {}).get(
+                "override_active", False
+            ),
+            "override_mode": (e.get("light_schedule_state") or {}).get("override_mode"),
+            "override_until": (e.get("light_schedule_state") or {}).get(
+                "override_until"
+            ),
+            "thermal_cutoff_active": (e.get("light_schedule_state") or {}).get(
+                "thermal_cutoff_active", False
+            ),
+            "auto_stage_flip": bool(e.get("light_auto_stage_flip")),
+            "next_transition_at": (e.get("light_schedule_state") or {}).get(
+                "next_transition_at"
+            ),
+            "next_transition_action": (e.get("light_schedule_state") or {}).get(
+                "next_transition_action"
+            ),
+            "minutes_to_transition": (e.get("light_schedule_state") or {}).get(
+                "minutes_to_transition"
+            ),
+        },
+    ),
 )
 
 PLANT_SENSORS: tuple[IGroSensorDesc, ...] = (

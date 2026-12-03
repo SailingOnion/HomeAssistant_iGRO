@@ -24,14 +24,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.0.0";
+} from "./api.js?v=1.1.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.0.0";
+} from "./charts.js?v=1.1.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -46,6 +46,7 @@ import {
   renderGrowCycleModal,
   renderHarvestModal,
   renderHarvestSeedsModal,
+  renderLightControlModal,
   renderLightboxModal,
   renderLogModal,
   renderMixBatchModal,
@@ -64,8 +65,8 @@ import {
   renderStageHistoryModal,
   renderStageModal,
   renderTakeClonesModal,
-} from "./modals.js?v=1.0.0";
-import { PANEL_STYLES } from "./styles.js?v=1.0.0";
+} from "./modals.js?v=1.1.0";
+import { PANEL_STYLES } from "./styles.js?v=1.1.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -466,6 +467,11 @@ class IGroPanel extends HTMLElement {
         modalHtml = renderBatchMoveModal(this._modal.data, this._state);
       } else if (this._modal.type === "env_history") {
         modalHtml = renderEnvClimateHistoryModal(this._modal.data);
+      } else if (this._modal.type === "light_control") {
+        const liveEnv =
+          (this._state.environments || []).find((e) => e.id === this._modal.data?.id) ||
+          this._modal.data;
+        modalHtml = renderLightControlModal(liveEnv);
       } else if (this._modal.type === "seed_batch") {
         modalHtml = renderSeedBatchModal(this._modal.data);
       } else if (this._modal.type === "pop_seed") {
@@ -1261,6 +1267,7 @@ class IGroPanel extends HTMLElement {
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
               ${vpdBadgeHtml(env)}
+              <button class="btn btn-sm" data-env-light-control="${escapeHtml(env.id)}" title="Light on/off timer & manual override">💡 Lights</button>
               <button class="btn btn-sm" data-env-history="${escapeHtml(env.id)}" title="Climate history charts (24h / 7d / 30d)">📈 History</button>
               <button class="btn btn-sm" data-edit-env="${escapeHtml(env.id)}" title="Edit environment">✏️ Edit</button>
               ${!compact ? `<button class="btn btn-sm btn-danger" data-delete-env="${escapeHtml(env.id)}" title="Delete environment">🗑</button>` : ""}
@@ -1296,7 +1303,41 @@ class IGroPanel extends HTMLElement {
           </div>
 
           <div class="meta-row" style="margin-bottom:0;">
-            ${env.light_entity_id ? `<span class="badge ${env.light_state === "on" ? "badge-warn" : "badge-muted"}">💡 Light: ${escapeHtml(env.light_state || "—")}</span>` : ""}
+            ${(() => {
+              const ls = env.light_schedule_state || {};
+              const mins = ls.minutes_to_transition;
+              const cd =
+                mins !== null && mins !== undefined
+                  ? `${Math.floor(mins / 60) > 0 ? `${Math.floor(mins / 60)}h ` : ""}${mins % 60}m`
+                  : "";
+              if (env.light_schedule_enabled) {
+                const phaseText =
+                  ls.phase === "thermal_cutoff"
+                    ? "🔥 Temp Cutoff"
+                    : ls.phase === "override_on"
+                    ? "⚡ Override ON"
+                    : ls.phase === "override_off"
+                    ? "⚡ Override OFF"
+                    : ls.phase === "paused"
+                    ? "⏸ Timer Paused"
+                    : ls.phase === "day"
+                    ? `☀️ Auto ${ls.photoperiod || env.light_schedule || ""} · ${ls.on_time || "06:00"}–${ls.off_time || "00:00"}${cd ? ` (off in ${cd})` : ""}`
+                    : `🌙 Dark ${ls.photoperiod || env.light_schedule || ""} · ${ls.on_time || "06:00"}–${ls.off_time || "00:00"}${cd ? ` (on in ${cd})` : ""}`;
+                const badgeCls =
+                  ls.phase === "thermal_cutoff"
+                    ? "badge-danger"
+                    : ls.phase === "day"
+                    ? "badge-warn"
+                    : ls.override_active
+                    ? "badge-info"
+                    : "badge-muted";
+                return `<span class="badge ${badgeCls}" style="cursor:pointer;" data-env-light-control="${escapeHtml(env.id)}">${escapeHtml(phaseText)}</span>`;
+              }
+              return env.light_entity_id
+                ? `<span class="badge ${env.light_state === "on" ? "badge-warn" : "badge-muted"}" style="cursor:pointer;" data-env-light-control="${escapeHtml(env.id)}">💡 Light: ${escapeHtml(env.light_state || "—")} (Manual)</span>`
+                : "";
+            })()}
+            ${env.light_entity_id && env.light_schedule_enabled ? `<span class="badge ${env.light_state === "on" ? "badge-ok" : "badge-muted"}">🔌 ${escapeHtml(env.light_state || "—")}</span>` : ""}
             ${env.exhaust_entity_id ? `<span class="badge ${env.exhaust_state === "on" ? "badge-ok" : "badge-muted"}">💨 Exhaust: ${escapeHtml(env.exhaust_state || "—")}</span>` : ""}
             ${env.humidifier_entity_id ? `<span class="badge ${env.humidifier_state === "on" ? "badge-info" : "badge-muted"}">🌫 Humidifier: ${escapeHtml(env.humidifier_state || "—")}</span>` : ""}
             ${env.camera_entity_id ? `<span class="badge badge-muted">🎥 Camera linked</span>` : ""}
@@ -3991,6 +4032,16 @@ class IGroPanel extends HTMLElement {
       this._render();
     });
 
+    root.querySelectorAll("[data-env-light-control]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const env = (this._state.environments || []).find((x) => x.id === el.dataset.envLightControl);
+        if (env) {
+          this._modal = { type: "light_control", data: env };
+          this._render();
+        }
+      });
+    });
+
     this._bindModalForms();
   }
 
@@ -4032,13 +4083,44 @@ class IGroPanel extends HTMLElement {
       }
     });
 
+    // Quick photoperiod preset chips (shared by #env-form & #light-schedule-quick-form)
+    const presetHoursMap = { "24/0": 24, "20/4": 20, "18/6": 18, "12/12": 12, "0/24": 0 };
+    root.querySelectorAll("[data-light-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.lightPreset;
+        const form = btn.closest("form");
+        if (!form || !(preset in presetHoursMap)) return;
+        const onInp = form.querySelector("[name='light_on_time']");
+        const offInp = form.querySelector("[name='light_off_time']");
+        const schedInp = form.querySelector("[name='light_schedule']");
+        const onVal = onInp?.value || "06:00";
+        const [oh, om] = onVal.split(":").map((x) => parseInt(x, 10) || 0);
+        const hrs = presetHoursMap[preset];
+        if (offInp) {
+          if (hrs === 24 || hrs === 0) {
+            offInp.value = `${String(oh).padStart(2, "0")}:${String(om).padStart(2, "0")}`;
+          } else {
+            const totalMin = (oh * 60 + om + hrs * 60) % 1440;
+            offInp.value = `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
+          }
+        }
+        if (schedInp) schedInp.value = preset;
+        form.querySelectorAll("[data-light-preset]").forEach((c) => {
+          c.classList.toggle("selected", c === btn);
+        });
+      });
+    });
+
     // Environment form submit
     root.getElementById("env-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      data.light_schedule_enabled = fd.get("light_schedule_enabled") !== null;
+      data.light_auto_stage_flip = fd.get("light_auto_stage_flip") !== null;
       const numFields = [
         "light_wattage",
+        "light_high_temp_cutoff_c",
         "leaf_temp_offset_c",
         "target_vpd_min",
         "target_vpd_max",
@@ -4064,6 +4146,78 @@ class IGroPanel extends HTMLElement {
         }
         this._modal = null;
         await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Light Control modal actions (Issue #30)
+    root.getElementById("btn-light-toggle-enabled")?.addEventListener("click", async () => {
+      const env = this._modal?.data;
+      if (!env) return;
+      const liveEnv =
+        (this._state.environments || []).find((e) => e.id === env.id) || env;
+      const nextVal = !liveEnv.light_schedule_enabled;
+      try {
+        await this._api.setLightSchedule(env.id, { light_schedule_enabled: nextVal });
+        await this._refreshState();
+        this._showToast(nextVal ? "💡 Automated light timer enabled!" : "⏹ Automated light timer disabled");
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("light-schedule-quick-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const env = this._modal?.data;
+      if (!env) return;
+      const fd = new FormData(e.target);
+      const cutoffRaw = fd.get("light_high_temp_cutoff_c");
+      const data = {
+        light_schedule: fd.get("light_schedule") || "18/6",
+        light_on_time: fd.get("light_on_time") || "06:00",
+        light_off_time: fd.get("light_off_time") || "00:00",
+        light_auto_stage_flip: fd.get("light_auto_stage_flip") !== null,
+        light_high_temp_cutoff_c: cutoffRaw !== null && cutoffRaw !== "" ? parseFloat(cutoffRaw) : null,
+      };
+      try {
+        await this._api.setLightSchedule(env.id, data);
+        await this._refreshState();
+        this._showToast("💡 Light schedule saved!");
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("light-override-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const env = this._modal?.data;
+      if (!env) return;
+      const fd = new FormData(e.target);
+      const mode = fd.get("mode");
+      const dur = fd.get("duration");
+      const opts = { mode };
+      if (dur === "next_cycle") {
+        opts.until_next_cycle = true;
+      } else if (dur !== "indefinite") {
+        opts.duration_minutes = parseInt(dur, 10) || 60;
+      }
+      try {
+        await this._api.overrideLight(env.id, opts);
+        await this._refreshState();
+        this._showToast(`⚡ Applied light override: ${mode.replace("_", " ")}`);
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("btn-light-resume")?.addEventListener("click", async () => {
+      const env = this._modal?.data;
+      if (!env) return;
+      try {
+        await this._api.overrideLight(env.id, { mode: null });
+        await this._refreshState();
+        this._showToast("▶️ Resumed automated light schedule!");
       } catch (err) {
         this._showToast(`Error: ${err.message || err}`, true);
       }
