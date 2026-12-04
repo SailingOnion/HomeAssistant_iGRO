@@ -81,6 +81,14 @@ export const FERTIGATION_MODE_META = {
   moisture_triggered: { label: "Moisture Triggered", icon: "💧", cls: "badge-info" },
 };
 
+export const CLIMATE_MODE_META = {
+  off:          { label: "Off (Monitor Only)", icon: "⏹", cls: "badge-muted" },
+  manual:       { label: "Manual",             icon: "✋", cls: "badge-muted" },
+  auto_vpd:     { label: "Auto VPD-Priority",  icon: "🌿", cls: "badge-ok" },
+  auto_climate: { label: "Auto Temp/RH Band",  icon: "🌡️", cls: "badge-info" },
+  esphome_mimo: { label: "ESPHome MIMO Sync",  icon: "🤖", cls: "badge-ok" },
+};
+
 export const REMINDER_ACTION_META = {
   water:        { label: "Water",        icon: "💧", color: "#0ea5e9" },
   feed:         { label: "Feed",         icon: "🧪", color: "#10b981" },
@@ -301,6 +309,14 @@ export class IGroApi {
     return this.hass.callWS({
       type: "igro/environments/reset_energy",
       environment_id,
+    });
+  }
+
+  async syncController(environment_id, force = true) {
+    return this.hass.callWS({
+      type: "igro/environments/sync_controller",
+      environment_id,
+      force,
     });
   }
 

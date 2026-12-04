@@ -4,7 +4,7 @@
 
 ---
 
-## ✨ Features (`v1.2.0`)
+## ✨ Features (`v1.3.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -47,6 +47,17 @@
 - **Startup & Power-Loss Reconciliation**: Checks every 30 seconds and on HA state changes so lights recover cleanly after power outages or Home Assistant restarts.
 - **Quick Light Timer & Manual Override Modal (`💡 Lights`)**: View live switch state and countdown to next on/off transition on Environment cards, pause the timer, or force lights ON/OFF temporarily (`30m`, `1h`, `2h`, `Until next transition`, or `Indefinite`) — with a **⚠️ Flowering Dark-Period Warning** during flower dark hours.
 - Optional **Stage-Aware Auto-Flip** (`18/6` Veg ↔ `12/12` Flower) and **High-Temp Safety Cutoff (°C)** with `2 °C` hysteresis.
+
+### 🌡️ Closed-Loop Environment Climate Control & 🤖 ESPHome MIMO Sync
+- **Day / Night Target Profiles & Stage Climate Recipes**: Separate Lights-On (Day) and Lights-Off (Night) target profiles for Temperature, Humidity, Leaf VPD, and Light Intensity %, plus editable per-stage climate recipes (`Germination → Seedling → Veg → Flower → Drying → Curing`) that activate automatically on stage transitions.
+- **Multi-Actuator Closed-Loop Modes**:
+  - **VPD-Priority Mode (`auto_vpd`)**: Coordinates proportional exhaust fan speed (clamped to min/max % for negative pressure & odor control) with anti-fighting humidifier/dehumidifier and heater/cooler interlocks.
+  - **Temp / RH Band Mode (`auto_climate`)**: Independent temperature and humidity bands with configurable deadbands and hysteresis.
+  - **Thermal Light Dimming & Sensor-Fault Failsafe**: Progressively dims dimmable `light.*` entities above a thermal threshold (with emergency shutoff failsafe) and drops to a safe fallback exhaust speed + `binary_sensor.<env>_climate_failsafe` alert if sensors go unavailable.
+- **ESPHome MIMO Controller Integration (`esphome_mimo`)**:
+  - Automatically syncs active stage & Day/Night setpoints (`target_vpd`, `target_temp`, `target_rh`, `leaf_offset`, `max_light_pct`, `ramp_minutes`, controller `mode`) to custom ESPHome MIMO controllers via `number.set_value` / `select.select_option`, keeping real-time control fast and failsafe locally on the MCU.
+  - Displays live MIMO online status, sync indicator, manual override badge, and fan/humidifier/light duty cycles directly on Environment cards with one-click **🔄 Sync** and `igro.sync_controller`.
+  - See [docs/esphome_mimo.md](docs/esphome_mimo.md) for the full ESPHome entity contract & starter YAML snippet.
 
 ### ⚡ Grow Energy & Cost-Per-Gram Tracking
 - Bind one or more Home Assistant **Power (`W`/`kW`)** and/or **Cumulative Energy (`kWh`/`Wh`)** sensors per Environment — tracks exact cumulative `kWh` deltas (safely handling smart-plug counter resets) with automatic **Riemann wattage-to-kWh integration** fallback if only power sensors are bound.
@@ -136,9 +147,12 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 | **Global Hub** | `sensor` | Active Plants, Environments, Active Alerts, Total Dry Yield, Due Reminders |
 | **Global Hub** | `calendar` | Grow Schedule (active reminders, recurring projections, scheduled stage transitions, planned logs) |
 | **Global Hub** | `todo` | Grow Tasks (bidirectional HA To-Do list synced with iGro reminders) |
-| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants, Photoperiod, Power (`W`), Energy (`kWh`, Energy Dashboard compatible), Electricity Cost |
-| **Environment** | `binary_sensor` | VPD Alert, Temperature Alert, Humidity Alert |
+| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants, Photoperiod, Power (`W`), Energy (`kWh`, Energy Dashboard compatible), Electricity Cost, Climate Controller |
+| **Environment** | `binary_sensor` | VPD Alert, Temperature Alert, Humidity Alert, Climate Failsafe |
 | **Environment** | `switch` | Light Schedule (enable/disable automated light switch timer) |
+| **Environment** | `select` | Climate Control Mode (`off` / `manual` / `auto_vpd` / `auto_climate` / `esphome_mimo`) |
+| **Environment** | `number` | Target VPD (`kPa`), Target Temperature (`°C`), Target Humidity (`%`) |
+| **Environment** | `button` | Sync ESPHome Controller |
 | **Plant** | `sensor` | Grow Stage, Total Grow Days, Stage Days, Days Since Watered, Last pH, Last EC, Soil Moisture, Height, Harvest Dry Yield, Next Feed, Daily Fertigation Volume |
 | **Plant** | `select` | Stage, Fertigation Mode (`off` / `scheduled` / `moisture_triggered`) |
 | **Plant** | `number` | Feeds Per Day (`1–24`), Feed Shot Duration (`1–300 s`) |
@@ -165,10 +179,11 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.dose_channel` — Dispense a calibrated mL volume on a single peristaltic channel
 - `igro.emergency_stop` — Immediately shut off all pumps, valves, and dosing relays and pause automated fertigation
 - `igro.set_light_schedule` / `igro.override_light` — Configure automated light on/off schedules or apply timed/manual light overrides
+- `igro.set_climate_mode` / `igro.sync_controller` — Switch closed-loop climate control mode or force-sync active setpoints to an ESPHome MIMO controller
 - `igro.log_expense` — Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
 
 ### Home Assistant Events
-`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
+`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
 
 ---
 
@@ -235,5 +250,4 @@ action:
 
 ## 🗺️ Upcoming Roadmap
 - **Lighting & DLI / PPFD Tracking (#4)**: Canopy PPFD / Lux sensor binding and daily light integral (DLI) targets.
-- **Closed-Loop Climate Control & ESPHome MIMO Sync (#5, #6)**: Stage-aware climate setpoints driving exhaust, humidifiers, heaters, and light dimming.
 - **Timelapse Video/GIF Generator (#3)**: Export MP4/GIF timelapses directly from your plant Photo Journal.

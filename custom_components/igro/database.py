@@ -36,7 +36,7 @@ from .const import (
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def utc_now_iso() -> str:
@@ -84,6 +84,8 @@ def _deserialize_environment(row: sqlite3.Row | None) -> dict[str, Any] | None:
         ("power_entity_ids_json", "power_entity_ids", []),
         ("energy_entity_ids_json", "energy_entity_ids", []),
         ("last_energy_readings_json", "last_energy_readings", {}),
+        ("esphome_mimo_config_json", "esphome_mimo_config", {}),
+        ("stage_climate_recipes_json", "stage_climate_recipes", {}),
     ):
         raw = data.pop(col, None)
         if raw:
@@ -160,6 +162,29 @@ class IGroDatabase:
                     cumulative_energy_cost REAL NOT NULL DEFAULT 0.0,
                     last_energy_sample_at TEXT,
                     last_energy_readings_json TEXT,
+                    climate_control_mode TEXT NOT NULL DEFAULT 'off',
+                    day_temp_target_c REAL,
+                    night_temp_target_c REAL,
+                    day_humidity_target REAL,
+                    night_humidity_target REAL,
+                    day_vpd_target REAL,
+                    night_vpd_target REAL,
+                    day_light_intensity_pct REAL,
+                    sunrise_sunset_ramp_min INTEGER NOT NULL DEFAULT 15,
+                    climate_deadband_temp_c REAL NOT NULL DEFAULT 0.5,
+                    climate_deadband_rh REAL NOT NULL DEFAULT 3.0,
+                    climate_deadband_vpd REAL NOT NULL DEFAULT 0.08,
+                    dehumidifier_entity_id TEXT,
+                    heater_entity_id TEXT,
+                    cooler_entity_id TEXT,
+                    circ_fan_entity_id TEXT,
+                    exhaust_min_pct INTEGER NOT NULL DEFAULT 20,
+                    exhaust_max_pct INTEGER NOT NULL DEFAULT 100,
+                    exhaust_failsafe_pct INTEGER NOT NULL DEFAULT 50,
+                    thermal_dim_start_c REAL,
+                    thermal_dim_min_pct INTEGER NOT NULL DEFAULT 30,
+                    esphome_mimo_config_json TEXT,
+                    stage_climate_recipes_json TEXT,
                     temp_entity_id TEXT,
                     humidity_entity_id TEXT,
                     co2_entity_id TEXT,
@@ -721,6 +746,35 @@ class IGroDatabase:
                 conn.execute(
                     "ALTER TABLE environments ADD COLUMN last_energy_readings_json TEXT"
                 )
+            for col_name, col_def in (
+                ("climate_control_mode", "TEXT NOT NULL DEFAULT 'off'"),
+                ("day_temp_target_c", "REAL"),
+                ("night_temp_target_c", "REAL"),
+                ("day_humidity_target", "REAL"),
+                ("night_humidity_target", "REAL"),
+                ("day_vpd_target", "REAL"),
+                ("night_vpd_target", "REAL"),
+                ("day_light_intensity_pct", "REAL"),
+                ("sunrise_sunset_ramp_min", "INTEGER NOT NULL DEFAULT 15"),
+                ("climate_deadband_temp_c", "REAL NOT NULL DEFAULT 0.5"),
+                ("climate_deadband_rh", "REAL NOT NULL DEFAULT 3.0"),
+                ("climate_deadband_vpd", "REAL NOT NULL DEFAULT 0.08"),
+                ("dehumidifier_entity_id", "TEXT"),
+                ("heater_entity_id", "TEXT"),
+                ("cooler_entity_id", "TEXT"),
+                ("circ_fan_entity_id", "TEXT"),
+                ("exhaust_min_pct", "INTEGER NOT NULL DEFAULT 20"),
+                ("exhaust_max_pct", "INTEGER NOT NULL DEFAULT 100"),
+                ("exhaust_failsafe_pct", "INTEGER NOT NULL DEFAULT 50"),
+                ("thermal_dim_start_c", "REAL"),
+                ("thermal_dim_min_pct", "INTEGER NOT NULL DEFAULT 30"),
+                ("esphome_mimo_config_json", "TEXT"),
+                ("stage_climate_recipes_json", "TEXT"),
+            ):
+                if col_name not in env_cols:
+                    conn.execute(
+                        f"ALTER TABLE environments ADD COLUMN {col_name} {col_def}"
+                    )
             plant_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(plants)").fetchall()
             }
@@ -1189,6 +1243,69 @@ class IGroDatabase:
             "cumulative_energy_cost": 0.0,
             "last_energy_sample_at": None,
             "last_energy_readings_json": None,
+            "climate_control_mode": data.get("climate_control_mode") or "off",
+            "day_temp_target_c": data.get("day_temp_target_c"),
+            "night_temp_target_c": data.get("night_temp_target_c"),
+            "day_humidity_target": data.get("day_humidity_target"),
+            "night_humidity_target": data.get("night_humidity_target"),
+            "day_vpd_target": data.get("day_vpd_target"),
+            "night_vpd_target": data.get("night_vpd_target"),
+            "day_light_intensity_pct": data.get("day_light_intensity_pct"),
+            "sunrise_sunset_ramp_min": int(
+                data.get("sunrise_sunset_ramp_min")
+                if data.get("sunrise_sunset_ramp_min") not in (None, "")
+                else 15
+            ),
+            "climate_deadband_temp_c": float(
+                data.get("climate_deadband_temp_c")
+                if data.get("climate_deadband_temp_c") not in (None, "")
+                else 0.5
+            ),
+            "climate_deadband_rh": float(
+                data.get("climate_deadband_rh")
+                if data.get("climate_deadband_rh") not in (None, "")
+                else 3.0
+            ),
+            "climate_deadband_vpd": float(
+                data.get("climate_deadband_vpd")
+                if data.get("climate_deadband_vpd") not in (None, "")
+                else 0.08
+            ),
+            "dehumidifier_entity_id": data.get("dehumidifier_entity_id") or None,
+            "heater_entity_id": data.get("heater_entity_id") or None,
+            "cooler_entity_id": data.get("cooler_entity_id") or None,
+            "circ_fan_entity_id": data.get("circ_fan_entity_id") or None,
+            "exhaust_min_pct": int(
+                data.get("exhaust_min_pct")
+                if data.get("exhaust_min_pct") not in (None, "")
+                else 20
+            ),
+            "exhaust_max_pct": int(
+                data.get("exhaust_max_pct")
+                if data.get("exhaust_max_pct") not in (None, "")
+                else 100
+            ),
+            "exhaust_failsafe_pct": int(
+                data.get("exhaust_failsafe_pct")
+                if data.get("exhaust_failsafe_pct") not in (None, "")
+                else 50
+            ),
+            "thermal_dim_start_c": data.get("thermal_dim_start_c"),
+            "thermal_dim_min_pct": int(
+                data.get("thermal_dim_min_pct")
+                if data.get("thermal_dim_min_pct") not in (None, "")
+                else 30
+            ),
+            "esphome_mimo_config_json": (
+                json.dumps(data["esphome_mimo_config"])
+                if data.get("esphome_mimo_config")
+                else None
+            ),
+            "stage_climate_recipes_json": (
+                json.dumps(data["stage_climate_recipes"])
+                if data.get("stage_climate_recipes")
+                else None
+            ),
             "temp_entity_id": data.get("temp_entity_id") or None,
             "humidity_entity_id": data.get("humidity_entity_id") or None,
             "co2_entity_id": data.get("co2_entity_id") or None,
@@ -1248,6 +1365,27 @@ class IGroDatabase:
             "tariff_entity_id",
             "electricity_rate",
             "currency",
+            "climate_control_mode",
+            "day_temp_target_c",
+            "night_temp_target_c",
+            "day_humidity_target",
+            "night_humidity_target",
+            "day_vpd_target",
+            "night_vpd_target",
+            "day_light_intensity_pct",
+            "sunrise_sunset_ramp_min",
+            "climate_deadband_temp_c",
+            "climate_deadband_rh",
+            "climate_deadband_vpd",
+            "dehumidifier_entity_id",
+            "heater_entity_id",
+            "cooler_entity_id",
+            "circ_fan_entity_id",
+            "exhaust_min_pct",
+            "exhaust_max_pct",
+            "exhaust_failsafe_pct",
+            "thermal_dim_start_c",
+            "thermal_dim_min_pct",
             "temp_entity_id",
             "humidity_entity_id",
             "co2_entity_id",
@@ -1313,6 +1451,55 @@ class IGroDatabase:
                 updates["energy_entity_ids_json"] = (
                     json.dumps(e_ids) if e_ids else None
                 )
+            if "esphome_mimo_config" in data:
+                mimo_cfg = data.get("esphome_mimo_config")
+                updates["esphome_mimo_config_json"] = (
+                    json.dumps(mimo_cfg) if isinstance(mimo_cfg, dict) and mimo_cfg else None
+                )
+            if "stage_climate_recipes" in data:
+                recipes = data.get("stage_climate_recipes")
+                updates["stage_climate_recipes_json"] = (
+                    json.dumps(recipes) if isinstance(recipes, dict) and recipes else None
+                )
+            for opt_float in (
+                "day_temp_target_c",
+                "night_temp_target_c",
+                "day_humidity_target",
+                "night_humidity_target",
+                "day_vpd_target",
+                "night_vpd_target",
+                "day_light_intensity_pct",
+                "thermal_dim_start_c",
+            ):
+                if opt_float in updates:
+                    v = updates[opt_float]
+                    updates[opt_float] = float(v) if v not in (None, "") else None
+            for req_float, f_def in (
+                ("climate_deadband_temp_c", 0.5),
+                ("climate_deadband_rh", 3.0),
+                ("climate_deadband_vpd", 0.08),
+            ):
+                if req_float in updates:
+                    v = updates[req_float]
+                    updates[req_float] = float(v) if v not in (None, "") else f_def
+            for req_int, i_def in (
+                ("sunrise_sunset_ramp_min", 15),
+                ("exhaust_min_pct", 20),
+                ("exhaust_max_pct", 100),
+                ("exhaust_failsafe_pct", 50),
+                ("thermal_dim_min_pct", 30),
+            ):
+                if req_int in updates:
+                    v = updates[req_int]
+                    updates[req_int] = int(v) if v not in (None, "") else i_def
+            for nullable_ent in (
+                "dehumidifier_entity_id",
+                "heater_entity_id",
+                "cooler_entity_id",
+                "circ_fan_entity_id",
+            ):
+                if nullable_ent in updates and updates[nullable_ent] == "":
+                    updates[nullable_ent] = None
             if "light_override_mode" in updates:
                 mode_val = updates["light_override_mode"]
                 if mode_val not in ("force_on", "force_off", "pause"):
