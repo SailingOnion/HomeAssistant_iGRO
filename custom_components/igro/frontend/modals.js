@@ -4,6 +4,7 @@
 
 import {
   BREEDING_GENERATIONS,
+  CLIMATE_MODE_META,
   DOSING_ROLE_META,
   EXPENSE_CATEGORY_META,
   FERTIGATION_MODE_META,
@@ -20,8 +21,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.2.0";
-import { renderLineChartSvg } from "./charts.js?v=1.2.0";
+} from "./api.js?v=1.3.0";
+import { renderLineChartSvg } from "./charts.js?v=1.3.0";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -2988,6 +2989,307 @@ export function renderExpenseModal(expense, state) {
             <button type="submit" class="btn btn-primary">${isEdit ? "Save Expense" : "Log Expense"}</button>
           </div>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderClimateControlModal(data, state, haEntities) {
+  const env = data.env || {};
+  const subTab = data.subTab || "control"; // control | esphome | recipes
+  const cs = env.climate_state || {};
+  const esp = env.esphome_status || {};
+  const mimoCfg = env.esphome_mimo_config || {};
+  const defaultRecipes = state.meta?.default_stage_climate_recipes || {};
+  const customRecipes = env.stage_climate_recipes || {};
+  const recipeStages = ["germination", "seedling", "vegetative", "flowering", "drying", "curing"];
+  const modes = Object.entries(CLIMATE_MODE_META);
+  const allControls = haEntities.controls || [];
+  const allNumbers = haEntities.numbers || [];
+  const allSelects = haEntities.selects || [];
+  const allSensors = haEntities.sensors || [];
+  const allStatusEnts = [...(haEntities.binary_sensors || []), ...allSensors, ...allControls];
+
+  let bodyHtml = "";
+  if (subTab === "control") {
+    bodyHtml = `
+      <form id="climate-control-form" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="stat-chips" style="grid-template-columns:repeat(auto-fit, minmax(110px, 1fr));">
+          <div class="stat-chip">
+            <div class="stat-chip-label">Active Phase</div>
+            <div class="stat-chip-val">${cs.phase === "night" ? "🌙 Night" : "☀️ Day"}</div>
+            <div style="font-size:10px;color:var(--igro-text-muted);">${escapeHtml(cs.active_stage || "vegetative")}</div>
+          </div>
+          <div class="stat-chip">
+            <div class="stat-chip-label">Target VPD</div>
+            <div class="stat-chip-val">${cs.target_vpd ?? "—"} kPa</div>
+          </div>
+          <div class="stat-chip">
+            <div class="stat-chip-label">Target Temp / RH</div>
+            <div class="stat-chip-val" style="font-size:13px;">${cs.target_temp_c ?? "—"}°C · ${cs.target_rh ?? "—"}%</div>
+          </div>
+          <div class="stat-chip">
+            <div class="stat-chip-label">Exhaust Cmd</div>
+            <div class="stat-chip-val">${cs.exhaust_target_pct !== null && cs.exhaust_target_pct !== undefined ? `${cs.exhaust_target_pct}%` : "—"}</div>
+          </div>
+        </div>
+        ${
+          cs.failsafe_active
+            ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.12);border:1px solid var(--igro-danger);font-size:12px;">
+                🚨 <strong>Sensor Failsafe Active:</strong> ${escapeHtml(cs.failsafe_reason || "Sensor unavailable")} — holding safe exhaust fallback (${env.exhaust_failsafe_pct ?? 50}%).
+              </div>`
+            : ""
+        }
+
+        <div class="form-grid">
+          <div class="form-field full">
+            <label class="form-label">Climate Control Mode</label>
+            <select class="select" name="climate_control_mode">
+              ${modes.map(([k, m]) => `<option value="${k}" ${(env.climate_control_mode || "off") === k ? "selected" : ""}>${m.icon} ${m.label}</option>`).join("")}
+            </select>
+          </div>
+
+          <div class="form-field full" style="font-weight:700;font-size:13px;margin-top:4px;">☀️ / 🌙 Day &amp; Night Targets (leave blank to auto-follow Stage Recipe)</div>
+          <div class="form-field">
+            <label class="form-label">Day Target Temp (°C)</label>
+            <input class="input" type="number" step="0.5" name="day_temp_target_c" placeholder="Auto (${defaultRecipes[cs.active_stage]?.day_temp_c ?? 25})" value="${env.day_temp_target_c ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Night Target Temp (°C)</label>
+            <input class="input" type="number" step="0.5" name="night_temp_target_c" placeholder="Auto (${defaultRecipes[cs.active_stage]?.night_temp_c ?? 20})" value="${env.night_temp_target_c ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Day Target Humidity (%)</label>
+            <input class="input" type="number" step="1" name="day_humidity_target" placeholder="Auto (${defaultRecipes[cs.active_stage]?.day_rh ?? 60})" value="${env.day_humidity_target ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Night Target Humidity (%)</label>
+            <input class="input" type="number" step="1" name="night_humidity_target" placeholder="Auto (${defaultRecipes[cs.active_stage]?.night_rh ?? 55})" value="${env.night_humidity_target ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Day Target VPD (kPa)</label>
+            <input class="input" type="number" step="0.05" name="day_vpd_target" placeholder="Auto (${defaultRecipes[cs.active_stage]?.day_vpd ?? 1.0})" value="${env.day_vpd_target ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Night Target VPD (kPa)</label>
+            <input class="input" type="number" step="0.05" name="night_vpd_target" placeholder="Auto (${defaultRecipes[cs.active_stage]?.night_vpd ?? 0.9})" value="${env.night_vpd_target ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Day Light Intensity (%)</label>
+            <input class="input" type="number" min="0" max="100" step="5" name="day_light_intensity_pct" placeholder="Auto" value="${env.day_light_intensity_pct ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Sunrise / Sunset Ramp (min)</label>
+            <input class="input" type="number" min="0" max="120" name="sunrise_sunset_ramp_min" value="${env.sunrise_sunset_ramp_min ?? 15}" />
+          </div>
+
+          <div class="form-field full" style="font-weight:700;font-size:13px;margin-top:4px;">🔌 Additional Climate Actuators (Exhaust, Light &amp; Humidifier linked in Edit Env)</div>
+          <div class="form-field">
+            <label class="form-label">Dehumidifier Entity</label>
+            <select class="select" name="dehumidifier_entity_id">${entityOptionsHtml(allControls, env.dehumidifier_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Heater Entity</label>
+            <select class="select" name="heater_entity_id">${entityOptionsHtml(allControls, env.heater_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Cooler / AC Entity</label>
+            <select class="select" name="cooler_entity_id">${entityOptionsHtml(allControls, env.cooler_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Circulation Fan Entity</label>
+            <select class="select" name="circ_fan_entity_id">${entityOptionsHtml(allControls, env.circ_fan_entity_id, "None")}</select>
+          </div>
+
+          <div class="form-field full" style="font-weight:700;font-size:13px;margin-top:4px;">🛡️ Fan Clamps, Deadbands &amp; Thermal Light Dimming</div>
+          <div class="form-field">
+            <label class="form-label">Exhaust Min Speed (% neg. pressure)</label>
+            <input class="input" type="number" min="0" max="100" name="exhaust_min_pct" value="${env.exhaust_min_pct ?? 20}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Exhaust Max Speed (%)</label>
+            <input class="input" type="number" min="0" max="100" name="exhaust_max_pct" value="${env.exhaust_max_pct ?? 100}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Sensor-Fault Failsafe Fan (%)</label>
+            <input class="input" type="number" min="0" max="100" name="exhaust_failsafe_pct" value="${env.exhaust_failsafe_pct ?? 50}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Temp Deadband (°C)</label>
+            <input class="input" type="number" step="0.1" min="0.1" name="climate_deadband_temp_c" value="${env.climate_deadband_temp_c ?? 0.5}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">RH Deadband (%)</label>
+            <input class="input" type="number" step="0.5" min="0.5" name="climate_deadband_rh" value="${env.climate_deadband_rh ?? 3.0}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">VPD Deadband (kPa)</label>
+            <input class="input" type="number" step="0.02" min="0.02" name="climate_deadband_vpd" value="${env.climate_deadband_vpd ?? 0.08}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Thermal Light Dim Start (°C)</label>
+            <input class="input" type="number" step="0.5" name="thermal_dim_start_c" placeholder="e.g. 30.0" value="${env.thermal_dim_start_c ?? ""}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label">Thermal Dim Floor (%)</label>
+            <input class="input" type="number" min="5" max="90" name="thermal_dim_min_pct" value="${env.thermal_dim_min_pct ?? 30}" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">💾 Save Climate Control</button>
+        </div>
+      </form>
+    `;
+  } else if (subTab === "esphome") {
+    bodyHtml = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span class="badge ${esp.online ? "badge-ok" : "badge-muted"}">${esp.configured ? (esp.online ? "🟢 Controller Online" : "🔴 Offline") : "Not Mapped"}</span>
+          ${esp.sync_status && esp.sync_status !== "unconfigured" ? `<span class="badge ${esp.sync_status === "synced" ? "badge-ok" : "badge-warn"}">Sync: ${escapeHtml(esp.sync_status)}</span>` : ""}
+          ${esp.manual_override ? `<span class="badge badge-warn">✋ Local Override</span>` : ""}
+          ${esp.last_synced_at ? `<span style="color:var(--igro-text-muted);">Synced ${formatDateTime(esp.last_synced_at)}</span>` : ""}
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-sync-esphome-now">🔄 Sync Setpoints Now</button>
+      </div>
+      ${esp.last_sync_error ? `<div style="font-size:12px;color:var(--igro-danger);">⚠️ ${escapeHtml(esp.last_sync_error)}</div>` : ""}
+
+      <form id="esphome-mimo-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="form-grid">
+          <div class="form-field full">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" name="auto_sync" ${mimoCfg.auto_sync !== false ? "checked" : ""} />
+              <span>Auto-sync active stage &amp; Day/Night setpoints to ESPHome on every change</span>
+            </label>
+          </div>
+          <div class="form-field full">
+            <label class="form-label">Target ESPHome Controller Mode Option</label>
+            <input class="input" name="controller_mode" placeholder="e.g. vpd, climate, manual, off" value="${escapeHtml(mimoCfg.controller_mode || "vpd")}" />
+          </div>
+
+          <div class="form-field full" style="font-weight:700;font-size:13px;margin-top:4px;">📤 Writable Setpoint Entities (iGro → ESPHome)</div>
+          <div class="form-field">
+            <label class="form-label">Target VPD (number.*)</label>
+            <select class="select" name="target_vpd_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.target_vpd_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Target Temp (number.*)</label>
+            <select class="select" name="target_temp_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.target_temp_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Target RH (number.*)</label>
+            <select class="select" name="target_rh_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.target_rh_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Leaf Temp Offset (number.*)</label>
+            <select class="select" name="leaf_offset_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.leaf_offset_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Max Light % (number.*)</label>
+            <select class="select" name="max_light_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.max_light_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Sunrise/Sunset Ramp (number.*)</label>
+            <select class="select" name="ramp_minutes_entity_id">${entityOptionsHtml(allNumbers, mimoCfg.ramp_minutes_entity_id, "None")}</select>
+          </div>
+          <div class="form-field full">
+            <label class="form-label">MIMO Controller Mode (select.*)</label>
+            <select class="select" name="mode_entity_id">${entityOptionsHtml(allSelects, mimoCfg.mode_entity_id, "None")}</select>
+          </div>
+
+          <div class="form-field full" style="font-weight:700;font-size:13px;margin-top:4px;">📥 Live MIMO Telemetry Entities (ESPHome → iGro)</div>
+          <div class="form-field">
+            <label class="form-label">Online / Status Entity</label>
+            <select class="select" name="status_entity_id">${entityOptionsHtml(allStatusEnts, mimoCfg.status_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Manual Override Flag</label>
+            <select class="select" name="override_entity_id">${entityOptionsHtml(allStatusEnts, mimoCfg.override_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Exhaust Fan Duty (% sensor)</label>
+            <select class="select" name="fan_duty_entity_id">${entityOptionsHtml(allSensors, mimoCfg.fan_duty_entity_id, "None")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Humidifier Duty (% sensor)</label>
+            <select class="select" name="humidifier_duty_entity_id">${entityOptionsHtml(allSensors, mimoCfg.humidifier_duty_entity_id, "None")}</select>
+          </div>
+          <div class="form-field full">
+            <label class="form-label">Light Dimmer Duty (% sensor)</label>
+            <select class="select" name="light_duty_entity_id">${entityOptionsHtml(allSensors, mimoCfg.light_duty_entity_id, "None")}</select>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">💾 Save ESPHome Bindings</button>
+        </div>
+      </form>
+    `;
+  } else {
+    bodyHtml = `
+      <div style="font-size:12px;color:var(--igro-text-muted);">
+        Per-stage Day/Night targets automatically activate when plants in <strong>${escapeHtml(env.name)}</strong> change stage — driving both closed-loop HA control and ESPHome MIMO setpoint sync.
+      </div>
+      <form id="stage-recipes-form" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="pheno-table-wrap">
+          <table class="pheno-table">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Day °C</th>
+                <th>Night °C</th>
+                <th>Day RH%</th>
+                <th>Night RH%</th>
+                <th>Day VPD</th>
+                <th>Night VPD</th>
+                <th>Light %</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${recipeStages
+                .map((st) => {
+                  const rec = { ...(defaultRecipes[st] || {}), ...(customRecipes[st] || {}) };
+                  return `
+                    <tr>
+                      <td>${STAGE_META[st]?.icon || ""} <strong>${STAGE_META[st]?.label || st}</strong></td>
+                      <td><input class="input" style="width:66px;padding:4px 6px;" type="number" step="0.5" name="${st}__day_temp_c" value="${rec.day_temp_c ?? ""}" /></td>
+                      <td><input class="input" style="width:66px;padding:4px 6px;" type="number" step="0.5" name="${st}__night_temp_c" value="${rec.night_temp_c ?? ""}" /></td>
+                      <td><input class="input" style="width:62px;padding:4px 6px;" type="number" step="1" name="${st}__day_rh" value="${rec.day_rh ?? ""}" /></td>
+                      <td><input class="input" style="width:62px;padding:4px 6px;" type="number" step="1" name="${st}__night_rh" value="${rec.night_rh ?? ""}" /></td>
+                      <td><input class="input" style="width:66px;padding:4px 6px;" type="number" step="0.05" name="${st}__day_vpd" value="${rec.day_vpd ?? ""}" /></td>
+                      <td><input class="input" style="width:66px;padding:4px 6px;" type="number" step="0.05" name="${st}__night_vpd" value="${rec.night_vpd ?? ""}" /></td>
+                      <td><input class="input" style="width:62px;padding:4px 6px;" type="number" step="5" min="0" max="100" name="${st}__light_pct" value="${rec.light_pct ?? ""}" /></td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" id="btn-reset-stage-recipes">↺ Reset to Defaults</button>
+          <button type="submit" class="btn btn-primary">💾 Save Stage Recipes</button>
+        </div>
+      </form>
+    `;
+  }
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:740px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">🌡️ Climate &amp; ESPHome MIMO — ${escapeHtml(env.name)}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="nav-tabs" style="margin-bottom:4px;">
+            <button type="button" class="nav-tab ${subTab === "control" ? "active" : ""}" data-climate-subtab="control">🎛️ Closed-Loop Control</button>
+            <button type="button" class="nav-tab ${subTab === "esphome" ? "active" : ""}" data-climate-subtab="esphome">🤖 ESPHome MIMO</button>
+            <button type="button" class="nav-tab ${subTab === "recipes" ? "active" : ""}" data-climate-subtab="recipes">📋 Stage Recipes</button>
+          </div>
+          ${bodyHtml}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="1">Close</button>
+        </div>
       </div>
     </div>
   `;

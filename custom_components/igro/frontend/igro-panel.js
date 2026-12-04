@@ -4,6 +4,7 @@
  */
 
 import {
+  CLIMATE_MODE_META,
   DOSING_ROLE_META,
   EXPENSE_CATEGORY_META,
   FERTIGATION_MODE_META,
@@ -25,18 +26,19 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.2.0";
+} from "./api.js?v=1.3.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.2.0";
+} from "./charts.js?v=1.3.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
   renderCalibrateChannelModal,
+  renderClimateControlModal,
   renderConfirmModal,
   renderCrossModal,
   renderCuringLogModal,
@@ -67,8 +69,8 @@ import {
   renderStageHistoryModal,
   renderStageModal,
   renderTakeClonesModal,
-} from "./modals.js?v=1.2.0";
-import { PANEL_STYLES } from "./styles.js?v=1.2.0";
+} from "./modals.js?v=1.3.0";
+import { PANEL_STYLES } from "./styles.js?v=1.3.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -145,6 +147,7 @@ class IGroPanel extends HTMLElement {
       sensors: [],
       binary_sensors: [],
       numbers: [],
+      selects: [],
     };
     this._journalLogs = [];
     this._galleryPhotos = [];
@@ -478,6 +481,15 @@ class IGroPanel extends HTMLElement {
           (this._state.environments || []).find((e) => e.id === this._modal.data?.id) ||
           this._modal.data;
         modalHtml = renderLightControlModal(liveEnv);
+      } else if (this._modal.type === "climate_control") {
+        const liveEnv =
+          (this._state.environments || []).find((e) => e.id === this._modal.data?.env?.id) ||
+          this._modal.data?.env;
+        modalHtml = renderClimateControlModal(
+          { ...this._modal.data, env: liveEnv },
+          this._state,
+          this._haEntities
+        );
       } else if (this._modal.type === "seed_batch") {
         modalHtml = renderSeedBatchModal(this._modal.data);
       } else if (this._modal.type === "pop_seed") {
@@ -1308,6 +1320,7 @@ class IGroPanel extends HTMLElement {
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
               ${vpdBadgeHtml(env)}
+              <button class="btn btn-sm" data-env-climate="${escapeHtml(env.id)}" title="Closed-loop climate control, Day/Night targets & ESPHome MIMO">🌡️ Climate</button>
               <button class="btn btn-sm" data-env-light-control="${escapeHtml(env.id)}" title="Light on/off timer & manual override">💡 Lights</button>
               <button class="btn btn-sm" data-env-history="${escapeHtml(env.id)}" title="Climate history charts (24h / 7d / 30d)">📈 History</button>
               <button class="btn btn-sm" data-edit-env="${escapeHtml(env.id)}" title="Edit environment">✏️ Edit</button>
@@ -1398,6 +1411,29 @@ class IGroPanel extends HTMLElement {
                 </div>`
               : ""
           }
+          ${(() => {
+            const cs = env.climate_state || {};
+            const esp = env.esphome_status || {};
+            const mode = env.climate_control_mode || "off";
+            if (mode === "off" && !esp.configured) return "";
+            const mm = CLIMATE_MODE_META[mode] || CLIMATE_MODE_META.off;
+            return `
+              <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <span class="badge ${mm.cls}" style="cursor:pointer;" data-env-climate="${escapeHtml(env.id)}">${mm.icon} ${escapeHtml(mm.label)}</span>
+                  <span style="color:var(--igro-text-muted);">${cs.phase === "night" ? "🌙" : "☀️"} ${cs.target_vpd ?? "—"}kPa · ${cs.target_temp_c ?? "—"}°C · ${cs.target_rh ?? "—"}%</span>
+                  ${cs.failsafe_active ? `<span class="badge badge-danger">🚨 Failsafe</span>` : ""}
+                  ${cs.thermal_dimming_active ? `<span class="badge badge-warn">🔥 Dim ${cs.light_target_pct ?? 0}%</span>` : ""}
+                  ${cs.exhaust_target_pct !== null && cs.exhaust_target_pct !== undefined ? `<span class="badge badge-muted">💨 ${cs.exhaust_target_pct}%</span>` : ""}
+                  ${esp.configured ? `<span class="badge ${esp.online ? "badge-ok" : "badge-danger"}">🤖 ${esp.online ? `MIMO ${escapeHtml(esp.sync_status || "online")}` : "MIMO Offline"}</span>` : ""}
+                  ${esp.fan_duty_pct !== null && esp.fan_duty_pct !== undefined ? `<span style="color:var(--igro-text-muted);">Fan ${esp.fan_duty_pct}%</span>` : ""}
+                  ${esp.humidifier_duty_pct !== null && esp.humidifier_duty_pct !== undefined ? `<span style="color:var(--igro-text-muted);">Hum ${esp.humidifier_duty_pct}%</span>` : ""}
+                  ${esp.light_duty_pct !== null && esp.light_duty_pct !== undefined ? `<span style="color:var(--igro-text-muted);">Light ${esp.light_duty_pct}%</span>` : ""}
+                </div>
+                ${esp.configured ? `<button class="btn btn-sm" data-quick-sync-esphome="${escapeHtml(env.id)}" title="Push active stage/day-night setpoints to ESPHome MIMO">🔄 Sync</button>` : ""}
+              </div>
+            `;
+          })()}
           ${
             (env.total_plant_count ?? 0) > 0
               ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--igro-border);display:flex;gap:8px;flex-wrap:wrap;">
@@ -4173,6 +4209,35 @@ class IGroPanel extends HTMLElement {
       });
     });
 
+    root.querySelectorAll("[data-env-climate]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        await this._refreshHaEntities();
+        const env = (this._state.environments || []).find((x) => x.id === el.dataset.envClimate);
+        if (env) {
+          this._modal = { type: "climate_control", data: { env, subTab: "control" } };
+          this._render();
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-quick-sync-esphome]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const eid = el.dataset.quickSyncEsphome;
+        try {
+          const res = await this._api.syncController(eid, true);
+          await this._refreshState();
+          this._showToast(
+            res?.synced
+              ? `🤖 Synced ${(res.pushed || []).length} setpoint(s) to ESPHome!`
+              : `Sync status: ${res?.error || res?.reason || "check controller"}`,
+            !res?.synced
+          );
+        } catch (err) {
+          this._showToast(`Sync error: ${err.message || err}`, true);
+        }
+      });
+    });
+
     // Grow Expenses / Consumables actions (Issue #12)
     root.getElementById("btn-add-expense")?.addEventListener("click", () => {
       this._modal = { type: "expense", data: null };
@@ -4354,6 +4419,127 @@ class IGroPanel extends HTMLElement {
         }
         this._modal = null;
         await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Climate Control & ESPHome MIMO modal (Issues #5 & #6)
+    root.querySelectorAll("[data-climate-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._modal.data = { ...this._modal.data, subTab: btn.dataset.climateSubtab };
+        this._render();
+      });
+    });
+
+    root.getElementById("climate-control-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const env = this._modal?.data?.env;
+      if (!env) return;
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      const floatKeys = [
+        "day_temp_target_c",
+        "night_temp_target_c",
+        "day_humidity_target",
+        "night_humidity_target",
+        "day_vpd_target",
+        "night_vpd_target",
+        "day_light_intensity_pct",
+        "climate_deadband_temp_c",
+        "climate_deadband_rh",
+        "climate_deadband_vpd",
+        "thermal_dim_start_c",
+      ];
+      const intKeys = [
+        "sunrise_sunset_ramp_min",
+        "exhaust_min_pct",
+        "exhaust_max_pct",
+        "exhaust_failsafe_pct",
+        "thermal_dim_min_pct",
+      ];
+      for (const k of Object.keys(data)) {
+        if (data[k] === "") {
+          data[k] = null;
+        } else if (floatKeys.includes(k)) {
+          data[k] = parseFloat(data[k]);
+        } else if (intKeys.includes(k)) {
+          data[k] = parseInt(data[k], 10);
+        }
+      }
+      try {
+        await this._api.updateEnvironment(env.id, data);
+        await this._refreshState();
+        this._showToast("🌡️ Climate control settings saved!");
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("esphome-mimo-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const env = this._modal?.data?.env;
+      if (!env) return;
+      const fd = new FormData(e.target);
+      const cfg = Object.fromEntries(fd.entries());
+      cfg.auto_sync = fd.get("auto_sync") !== null;
+      for (const k of Object.keys(cfg)) {
+        if (cfg[k] === "") delete cfg[k];
+      }
+      try {
+        await this._api.updateEnvironment(env.id, { esphome_mimo_config: cfg });
+        await this._refreshState();
+        this._showToast("🤖 ESPHome MIMO bindings saved!");
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("btn-sync-esphome-now")?.addEventListener("click", async () => {
+      const env = this._modal?.data?.env;
+      if (!env) return;
+      try {
+        const res = await this._api.syncController(env.id, true);
+        await this._refreshState();
+        this._showToast(
+          res?.synced
+            ? `🤖 Synced ${(res.pushed || []).length} setpoint(s) to ESPHome!`
+            : `Sync: ${res?.error || res?.reason || "check entity bindings"}`,
+          !res?.synced
+        );
+      } catch (err) {
+        this._showToast(`Sync error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("stage-recipes-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const env = this._modal?.data?.env;
+      if (!env) return;
+      const fd = new FormData(e.target);
+      const recipes = {};
+      for (const [key, rawVal] of fd.entries()) {
+        if (!key.includes("__") || rawVal === "") continue;
+        const [st, field] = key.split("__");
+        if (!recipes[st]) recipes[st] = {};
+        recipes[st][field] = parseFloat(rawVal);
+      }
+      try {
+        await this._api.updateEnvironment(env.id, { stage_climate_recipes: recipes });
+        await this._refreshState();
+        this._showToast("📋 Stage climate recipes saved!");
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.getElementById("btn-reset-stage-recipes")?.addEventListener("click", async () => {
+      const env = this._modal?.data?.env;
+      if (!env) return;
+      try {
+        await this._api.updateEnvironment(env.id, { stage_climate_recipes: {} });
+        await this._refreshState();
+        this._showToast("↺ Stage recipes reset to defaults");
       } catch (err) {
         this._showToast(`Error: ${err.message || err}`, true);
       }

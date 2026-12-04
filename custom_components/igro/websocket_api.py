@@ -15,9 +15,11 @@ from .calculations import (
     is_timestamp_in_future,
     is_timestamp_near_now,
 )
+from .climate_control import DEFAULT_STAGE_CLIMATE_RECIPES
 from .const import (
     ACTIVE_STAGES,
     BREEDING_GENERATIONS,
+    CLIMATE_CONTROL_MODES,
     DOMAIN,
     DOSING_CHANNEL_ROLES,
     ENVIRONMENT_TYPES,
@@ -58,6 +60,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_update_environment,
         ws_set_light_schedule,
         ws_override_light,
+        ws_sync_controller,
         ws_reset_environment_energy,
         ws_delete_environment,
         ws_create_expense,
@@ -202,6 +205,8 @@ async def ws_get_state(
                 "fertigation_schedule_types": FERTIGATION_SCHEDULE_TYPES,
                 "dosing_channel_roles": DOSING_CHANNEL_ROLES,
                 "expense_categories": EXPENSE_CATEGORIES,
+                "climate_control_modes": CLIMATE_CONTROL_MODES,
+                "default_stage_climate_recipes": DEFAULT_STAGE_CLIMATE_RECIPES,
                 "temperature_unit": hass.config.units.temperature_unit,
                 "currency": hass.config.currency or "USD",
             },
@@ -228,11 +233,15 @@ def ws_list_ha_entities(
     energy: list[dict[str, str]] = []
     binary_sensors: list[dict[str, str]] = []
     numbers: list[dict[str, str]] = []
+    selects: list[dict[str, str]] = []
 
     for state in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
         eid = state.entity_id
-        if eid.startswith(f"sensor.{DOMAIN}_") or eid.startswith(
-            f"binary_sensor.{DOMAIN}_"
+        if (
+            eid.startswith(f"sensor.{DOMAIN}_")
+            or eid.startswith(f"binary_sensor.{DOMAIN}_")
+            or eid.startswith(f"number.{DOMAIN}_")
+            or eid.startswith(f"select.{DOMAIN}_")
         ):
             continue
         domain = eid.split(".", 1)[0]
@@ -258,6 +267,8 @@ def ws_list_ha_entities(
             binary_sensors.append(item)
         elif domain in ("number", "input_number"):
             numbers.append(item)
+        elif domain in ("select", "input_select"):
+            selects.append(item)
         elif domain == "sensor":
             sensors.append(item)
             if dc == "temperature" or unit in ("°c", "°f", "c", "f"):
@@ -287,6 +298,7 @@ def ws_list_ha_entities(
             "sensors": sensors,
             "binary_sensors": binary_sensors,
             "numbers": numbers,
+            "selects": selects,
         },
     )
 
@@ -341,8 +353,40 @@ async def ws_update_environment(
         connection.send_error(msg["id"], "not_found", "Environment not found")
         return
     coordinator.clear_light_dispatch_throttle(msg["environment_id"])
+    coordinator.climate.clear_state(msg["environment_id"])
     await coordinator.async_notify_structure_changed()
     connection.send_result(msg["id"], {"environment": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/environments/sync_controller",
+        vol.Required("environment_id"): str,
+        vol.Optional("force", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_sync_controller(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Force-push active stage & day/night climate setpoints to bound ESPHome MIMO controller."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    env = (coordinator.data or {}).get("environments", {}).get(msg["environment_id"])
+    if env is None:
+        connection.send_error(msg["id"], "not_found", "Environment not found")
+        return
+    cs = env.get("climate_state") or {}
+    coordinator.climate.clear_state(msg["environment_id"])
+    res = await coordinator.climate.async_sync_esphome_mimo(
+        env, cs, force=bool(msg.get("force", True))
+    )
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], res)
 
 
 @websocket_api.websocket_command(
