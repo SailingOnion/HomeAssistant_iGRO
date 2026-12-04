@@ -19,19 +19,24 @@ import uuid
 
 from .calculations import (
     calculate_seed_maturity_date,
+    compute_light_off_time_from_hours,
+    format_hhmm,
+    format_photoperiod_label,
     is_timestamp_in_future,
+    parse_hhmm,
     parse_iso_datetime,
     scale_nutrients_for_volume,
 )
 from .const import (
     DEFAULT_LEAF_TEMP_OFFSET_C,
     GROW_STAGES,
+    LIGHT_SCHEDULE_PRESETS,
     LOG_TYPE_STAGE_CHANGE,
     LOG_TYPES,
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def utc_now_iso() -> str:
@@ -115,6 +120,13 @@ class IGroDatabase:
                     env_type TEXT NOT NULL DEFAULT 'tent',
                     dimensions TEXT,
                     light_schedule TEXT,
+                    light_schedule_enabled INTEGER NOT NULL DEFAULT 0,
+                    light_on_time TEXT NOT NULL DEFAULT '06:00',
+                    light_off_time TEXT NOT NULL DEFAULT '00:00',
+                    light_auto_stage_flip INTEGER NOT NULL DEFAULT 0,
+                    light_override_mode TEXT,
+                    light_override_until TEXT,
+                    light_high_temp_cutoff_c REAL,
                     light_wattage REAL,
                     temp_entity_id TEXT,
                     humidity_entity_id TEXT,
@@ -582,6 +594,34 @@ class IGroDatabase:
             }
             if "light_wattage" not in env_cols:
                 conn.execute("ALTER TABLE environments ADD COLUMN light_wattage REAL")
+            if "light_schedule_enabled" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_schedule_enabled INTEGER NOT NULL DEFAULT 0"
+                )
+            if "light_on_time" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_on_time TEXT NOT NULL DEFAULT '06:00'"
+                )
+            if "light_off_time" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_off_time TEXT NOT NULL DEFAULT '00:00'"
+                )
+            if "light_auto_stage_flip" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_auto_stage_flip INTEGER NOT NULL DEFAULT 0"
+                )
+            if "light_override_mode" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_override_mode TEXT"
+                )
+            if "light_override_until" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_override_until TEXT"
+                )
+            if "light_high_temp_cutoff_c" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN light_high_temp_cutoff_c REAL"
+                )
             plant_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(plants)").fetchall()
             }
@@ -972,12 +1012,47 @@ class IGroDatabase:
     def _create_environment_sync(self, data: dict[str, Any]) -> dict[str, Any]:
         env_id = data.get("id") or uuid.uuid4().hex[:12]
         now = utc_now_iso()
+        on_h, on_m = parse_hhmm(data.get("light_on_time"), (6, 0))
+        light_on_time = format_hhmm(on_h, on_m)
+        raw_sched = (data.get("light_schedule") or "18/6").strip()
+        if data.get("light_off_time"):
+            off_h, off_m = parse_hhmm(data.get("light_off_time"), (0, 0))
+            light_off_time = format_hhmm(off_h, off_m)
+            if raw_sched not in ("24/0", "0/24"):
+                on_min = on_h * 60 + on_m
+                off_min = off_h * 60 + off_m
+                dur = (
+                    (off_min - on_min)
+                    if on_min < off_min
+                    else (1440 - on_min + off_min)
+                )
+                raw_sched = format_photoperiod_label(dur)
+        elif raw_sched in LIGHT_SCHEDULE_PRESETS:
+            hrs = LIGHT_SCHEDULE_PRESETS[raw_sched]
+            light_off_time = (
+                light_on_time
+                if hrs in (0, 24)
+                else compute_light_off_time_from_hours(light_on_time, hrs)
+            )
+        else:
+            light_off_time = "00:00"
+
+        cutoff_raw = data.get("light_high_temp_cutoff_c")
         record = {
             "id": env_id,
             "name": (data.get("name") or "Grow Tent").strip(),
             "env_type": data.get("env_type") or "tent",
             "dimensions": data.get("dimensions"),
-            "light_schedule": data.get("light_schedule") or "18/6",
+            "light_schedule": raw_sched,
+            "light_schedule_enabled": 1 if data.get("light_schedule_enabled") else 0,
+            "light_on_time": light_on_time,
+            "light_off_time": light_off_time,
+            "light_auto_stage_flip": 1 if data.get("light_auto_stage_flip") else 0,
+            "light_override_mode": data.get("light_override_mode") or None,
+            "light_override_until": data.get("light_override_until") or None,
+            "light_high_temp_cutoff_c": (
+                float(cutoff_raw) if cutoff_raw not in (None, "") else None
+            ),
             "light_wattage": data.get("light_wattage"),
             "temp_entity_id": data.get("temp_entity_id") or None,
             "humidity_entity_id": data.get("humidity_entity_id") or None,
@@ -1024,6 +1099,13 @@ class IGroDatabase:
             "env_type",
             "dimensions",
             "light_schedule",
+            "light_schedule_enabled",
+            "light_on_time",
+            "light_off_time",
+            "light_auto_stage_flip",
+            "light_override_mode",
+            "light_override_until",
+            "light_high_temp_cutoff_c",
             "light_wattage",
             "temp_entity_id",
             "humidity_entity_id",
@@ -1041,18 +1123,88 @@ class IGroDatabase:
             "target_vpd_max",
             "notes",
         }
-        updates = {k: v for k, v in data.items() if k in allowed}
-        if "name" in updates and not updates["name"]:
-            updates.pop("name")
-        if "env_type" in updates and not updates["env_type"]:
-            updates.pop("env_type")
-        if "leaf_temp_offset_c" in updates and updates["leaf_temp_offset_c"] is None:
-            updates["leaf_temp_offset_c"] = DEFAULT_LEAF_TEMP_OFFSET_C
-        if not updates:
-            return self._get_environment_sync(env_id)
-        updates["updated_at"] = utc_now_iso()
-        set_clause = ", ".join(f"{k} = ?" for k in updates)
         with self._connect() as conn:
+            existing_row = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            if not existing_row:
+                return None
+            existing = dict(existing_row)
+
+            updates = {k: v for k, v in data.items() if k in allowed}
+            if "name" in updates and not updates["name"]:
+                updates.pop("name")
+            if "env_type" in updates and not updates["env_type"]:
+                updates.pop("env_type")
+            if "leaf_temp_offset_c" in updates and updates["leaf_temp_offset_c"] is None:
+                updates["leaf_temp_offset_c"] = DEFAULT_LEAF_TEMP_OFFSET_C
+            for boolf in ("light_schedule_enabled", "light_auto_stage_flip"):
+                if boolf in updates:
+                    updates[boolf] = 1 if updates[boolf] else 0
+            if "light_high_temp_cutoff_c" in updates:
+                val = updates["light_high_temp_cutoff_c"]
+                updates["light_high_temp_cutoff_c"] = (
+                    float(val) if val not in (None, "") else None
+                )
+            if "light_override_mode" in updates:
+                mode_val = updates["light_override_mode"]
+                if mode_val not in ("force_on", "force_off", "pause"):
+                    updates["light_override_mode"] = None
+                    updates["light_override_until"] = None
+            if "light_override_until" in updates and updates["light_override_until"] == "":
+                updates["light_override_until"] = None
+
+            # Normalize light_on_time / light_off_time / light_schedule consistency
+            if "light_on_time" in updates and updates["light_on_time"]:
+                h, m = parse_hhmm(updates["light_on_time"], (6, 0))
+                updates["light_on_time"] = format_hhmm(h, m)
+            elif "light_on_time" in updates:
+                updates.pop("light_on_time")
+
+            if "light_off_time" in updates and updates["light_off_time"]:
+                h, m = parse_hhmm(updates["light_off_time"], (0, 0))
+                updates["light_off_time"] = format_hhmm(h, m)
+            elif "light_off_time" in updates:
+                updates.pop("light_off_time")
+
+            eff_on = updates.get("light_on_time") or existing.get("light_on_time") or "06:00"
+            if (
+                "light_schedule" in updates
+                and updates["light_schedule"] in LIGHT_SCHEDULE_PRESETS
+                and "light_off_time" not in updates
+            ):
+                hrs = LIGHT_SCHEDULE_PRESETS[updates["light_schedule"]]
+                updates["light_off_time"] = (
+                    eff_on
+                    if hrs in (0, 24)
+                    else compute_light_off_time_from_hours(eff_on, hrs)
+                )
+            elif "light_on_time" in updates or "light_off_time" in updates:
+                eff_off = updates.get("light_off_time") or existing.get("light_off_time") or "00:00"
+                eff_sched = (
+                    updates.get("light_schedule")
+                    if "light_schedule" in updates
+                    else existing.get("light_schedule")
+                )
+                if eff_sched not in ("24/0", "0/24") or eff_on != eff_off:
+                    oh, om = parse_hhmm(eff_on, (6, 0))
+                    fh, fm = parse_hhmm(eff_off, (0, 0))
+                    on_min = oh * 60 + om
+                    off_min = fh * 60 + fm
+                    if on_min == off_min:
+                        updates["light_schedule"] = "24/0" if eff_sched != "0/24" else "0/24"
+                    else:
+                        dur = (
+                            (off_min - on_min)
+                            if on_min < off_min
+                            else (1440 - on_min + off_min)
+                        )
+                        updates["light_schedule"] = format_photoperiod_label(dur)
+
+            if not updates:
+                return existing
+            updates["updated_at"] = utc_now_iso()
+            set_clause = ", ".join(f"{k} = ?" for k in updates)
             conn.execute(
                 f"UPDATE environments SET {set_clause} WHERE id = ?",
                 [*updates.values(), env_id],
@@ -1061,6 +1213,56 @@ class IGroDatabase:
                 "SELECT * FROM environments WHERE id = ?", (env_id,)
             ).fetchone()
             return _row_to_dict(row)
+
+    async def async_set_light_schedule(
+        self, env_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update an environment's automated light schedule settings."""
+        allowed_keys = {
+            "light_entity_id",
+            "light_schedule",
+            "light_schedule_enabled",
+            "light_on_time",
+            "light_off_time",
+            "light_auto_stage_flip",
+            "light_high_temp_cutoff_c",
+        }
+        payload = {k: v for k, v in data.items() if k in allowed_keys}
+        if "on_hours" in data and data["on_hours"] not in (None, ""):
+            existing = await self.async_get_environment(env_id)
+            if existing is None:
+                return None
+            on_time = payload.get("light_on_time") or existing.get("light_on_time") or "06:00"
+            hrs = max(0.0, min(24.0, float(data["on_hours"])))
+            if hrs == 24.0:
+                payload["light_schedule"] = "24/0"
+                payload["light_off_time"] = on_time
+            elif hrs == 0.0:
+                payload["light_schedule"] = "0/24"
+                payload["light_off_time"] = on_time
+            else:
+                payload["light_off_time"] = compute_light_off_time_from_hours(on_time, hrs)
+                payload["light_schedule"] = format_photoperiod_label(int(round(hrs * 60)))
+        return await self.async_update_environment(env_id, payload)
+
+    async def async_get_environment(self, env_id: str) -> dict[str, Any] | None:
+        """Fetch a single environment by ID."""
+        return await self._run(self._get_environment_sync, env_id)
+
+    async def async_set_light_override(
+        self,
+        env_id: str,
+        mode: str | None,
+        until_iso: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Set or clear a temporary/manual light schedule override."""
+        if mode not in ("force_on", "force_off", "pause"):
+            return await self.async_update_environment(
+                env_id, {"light_override_mode": None, "light_override_until": None}
+            )
+        return await self.async_update_environment(
+            env_id, {"light_override_mode": mode, "light_override_until": until_iso}
+        )
 
     def _get_environment_sync(self, env_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:

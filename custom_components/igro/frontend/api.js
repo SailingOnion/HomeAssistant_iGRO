@@ -270,6 +270,24 @@ export class IGroApi {
     return this.hass.callWS({ type: "igro/environments/delete", environment_id });
   }
 
+  async setLightSchedule(environment_id, data) {
+    return this.hass.callWS({
+      type: "igro/environments/set_light_schedule",
+      environment_id,
+      data,
+    });
+  }
+
+  async overrideLight(environment_id, { mode = null, duration_minutes = null, until_next_cycle = false } = {}) {
+    return this.hass.callWS({
+      type: "igro/environments/light_override",
+      environment_id,
+      mode,
+      duration_minutes,
+      until_next_cycle,
+    });
+  }
+
   async createPlant(data) {
     return this.hass.callWS({ type: "igro/plants/create", data });
   }

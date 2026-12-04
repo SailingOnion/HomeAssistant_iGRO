@@ -32,7 +32,9 @@ from .const import (
     SERVICE_FERTIGATE_PLANT,
     SERVICE_LOG_ACTION,
     SERVICE_MIX_RESERVOIR_BATCH,
+    SERVICE_OVERRIDE_LIGHT,
     SERVICE_RECORD_HARVEST,
+    SERVICE_SET_LIGHT_SCHEDULE,
     SERVICE_SET_STAGE,
 )
 from .coordinator import IGroCoordinator
@@ -529,6 +531,55 @@ async def async_register_services(hass: HomeAssistant) -> None:
             call.data.get("reason") or "Emergency stop service called"
         )
 
+    async def handle_set_light_schedule(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        env_id = _resolve_environment_id(coordinator, call.data["environment"])
+        payload: dict[str, object] = {}
+        for field in (
+            "enabled",
+            "on_time",
+            "off_time",
+            "on_hours",
+            "preset",
+            "auto_stage_flip",
+            "high_temp_cutoff_c",
+        ):
+            if field in call.data:
+                if field == "enabled":
+                    payload["light_schedule_enabled"] = bool(call.data["enabled"])
+                elif field == "on_time":
+                    payload["light_on_time"] = call.data["on_time"]
+                elif field == "off_time":
+                    payload["light_off_time"] = call.data["off_time"]
+                elif field == "preset":
+                    payload["light_schedule"] = call.data["preset"]
+                elif field == "auto_stage_flip":
+                    payload["light_auto_stage_flip"] = bool(
+                        call.data["auto_stage_flip"]
+                    )
+                elif field == "high_temp_cutoff_c":
+                    payload["light_high_temp_cutoff_c"] = call.data[
+                        "high_temp_cutoff_c"
+                    ]
+                else:
+                    payload[field] = call.data[field]
+        await coordinator.db.async_set_light_schedule(env_id, payload)
+        coordinator.clear_light_dispatch_throttle(env_id)
+        await coordinator.async_request_refresh()
+
+    async def handle_override_light(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        env_id = _resolve_environment_id(coordinator, call.data["environment"])
+        mode = call.data.get("mode")
+        if mode == "resume":
+            mode = None
+        await coordinator.async_set_light_override(
+            env_id,
+            mode,
+            duration_minutes=call.data.get("duration_minutes"),
+            until_next_cycle=bool(call.data.get("until_next_cycle", False)),
+        )
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_FERTIGATE_PLANT,
@@ -574,6 +625,40 @@ async def async_register_services(hass: HomeAssistant) -> None:
         schema=vol.Schema({vol.Optional("reason"): cv.string}),
     )
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_LIGHT_SCHEDULE,
+        handle_set_light_schedule,
+        schema=vol.Schema(
+            {
+                vol.Required("environment"): cv.string,
+                vol.Optional("enabled"): cv.boolean,
+                vol.Optional("preset"): cv.string,
+                vol.Optional("on_time"): cv.string,
+                vol.Optional("off_time"): cv.string,
+                vol.Optional("on_hours"): vol.Coerce(float),
+                vol.Optional("auto_stage_flip"): cv.boolean,
+                vol.Optional("high_temp_cutoff_c"): vol.Any(vol.Coerce(float), None),
+            }
+        ),
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_OVERRIDE_LIGHT,
+        handle_override_light,
+        schema=vol.Schema(
+            {
+                vol.Required("environment"): cv.string,
+                vol.Required("mode"): vol.In(
+                    ["force_on", "force_off", "pause", "resume"]
+                ),
+                vol.Optional("duration_minutes"): vol.Coerce(int),
+                vol.Optional("until_next_cycle", default=False): cv.boolean,
+            }
+        ),
+    )
+
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
     """Unregister iGro services on unload."""
@@ -590,6 +675,8 @@ async def async_unregister_services(hass: HomeAssistant) -> None:
         SERVICE_MIX_RESERVOIR_BATCH,
         SERVICE_DOSE_CHANNEL,
         SERVICE_EMERGENCY_STOP,
+        SERVICE_SET_LIGHT_SCHEDULE,
+        SERVICE_OVERRIDE_LIGHT,
     ):
         if hass.services.has_service(DOMAIN, svc):
             hass.services.async_remove(DOMAIN, svc)

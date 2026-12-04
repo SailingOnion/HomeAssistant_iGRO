@@ -794,3 +794,227 @@ def build_clone_lineage_trees(
             trees.append(node)
 
     return trees
+
+
+def parse_hhmm(
+    raw: str | None, default: tuple[int, int] = (6, 0)
+) -> tuple[int, int]:
+    """Parse an HH:MM clock string into (hour, minute), falling back to default."""
+    if not raw or not isinstance(raw, str):
+        return default
+    parts = raw.strip().split(":")
+    if len(parts) < 2:
+        return default
+    try:
+        h = int(parts[0])
+        m = int(parts[1])
+    except (ValueError, TypeError):
+        return default
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return default
+    return (h, m)
+
+
+def format_hhmm(hour: int, minute: int) -> str:
+    """Format (hour, minute) as zero-padded HH:MM."""
+    return f"{int(hour) % 24:02d}:{int(minute) % 60:02d}"
+
+
+def compute_light_off_time_from_hours(on_time: str, on_hours: float) -> str:
+    """Return HH:MM lights-off time given an HH:MM on-time and duration in hours."""
+    on_h, on_m = parse_hhmm(on_time, (6, 0))
+    total_min = (on_h * 60 + on_m + int(round(on_hours * 60))) % 1440
+    return format_hhmm(total_min // 60, total_min % 60)
+
+
+def format_photoperiod_label(on_minutes: int) -> str:
+    """Format daily on/off photoperiod string like '18/6', '12/12', or '17.5/6.5'."""
+    clamped = max(0, min(1440, int(on_minutes)))
+    off_minutes = 1440 - clamped
+    if clamped % 60 == 0 and off_minutes % 60 == 0:
+        return f"{clamped // 60}/{off_minutes // 60}"
+    on_h = round(clamped / 60.0, 1)
+    off_h = round(off_minutes / 60.0, 1)
+    return f"{on_h:g}/{off_h:g}"
+
+
+def compute_stage_target_light_hours(
+    active_plants: list[dict[str, Any]] | None,
+) -> int | None:
+    """Return recommended photoperiod hours for stage-aware auto-flip (12 or 18)."""
+    if not active_plants:
+        return None
+    stages = {p.get("stage") for p in active_plants if p.get("stage")}
+    if "flowering" in stages:
+        return 12
+    veg_stages = {"germination", "seedling", "vegetative"}
+    if stages and stages.issubset(veg_stages):
+        return 18
+    return None
+
+
+def evaluate_light_schedule(
+    env: dict[str, Any],
+    now_local: datetime | None = None,
+    *,
+    temp_c: float | None = None,
+    prev_thermal_cutoff: bool = False,
+    active_plants: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Evaluate an environment's automated light schedule, overrides & thermal safety."""
+    if now_local is None:
+        now_local = datetime.now().astimezone()
+    elif now_local.tzinfo is None:
+        now_local = now_local.replace(tzinfo=UTC)
+    now_utc = now_local.astimezone(UTC)
+
+    enabled = bool(env.get("light_schedule_enabled"))
+    has_entity = bool(env.get("light_entity_id"))
+    raw_sched = (env.get("light_schedule") or "").strip()
+
+    on_h, on_m = parse_hhmm(env.get("light_on_time"), (6, 0))
+    off_h, off_m = parse_hhmm(env.get("light_off_time"), (0, 0))
+    on_time_str = format_hhmm(on_h, on_m)
+    off_time_str = format_hhmm(off_h, off_m)
+
+    on_min = on_h * 60 + on_m
+    off_min = off_h * 60 + off_m
+    cur_min = now_local.hour * 60 + now_local.minute
+
+    next_dt: datetime | None = None
+    next_action: str | None = None
+
+    if raw_sched == "24/0" or (on_min == off_min and raw_sched != "0/24"):
+        on_minutes = 1440
+        schedule_expected_on = True
+    elif raw_sched == "0/24":
+        on_minutes = 0
+        schedule_expected_on = False
+    elif on_min < off_min:
+        # Daytime window (e.g. 06:00 -> 18:00)
+        on_minutes = off_min - on_min
+        schedule_expected_on = on_min <= cur_min < off_min
+        if schedule_expected_on:
+            next_dt = now_local.replace(
+                hour=off_h, minute=off_m, second=0, microsecond=0
+            )
+            next_action = "off"
+        elif cur_min < on_min:
+            next_dt = now_local.replace(
+                hour=on_h, minute=on_m, second=0, microsecond=0
+            )
+            next_action = "on"
+        else:
+            next_dt = (now_local + timedelta(days=1)).replace(
+                hour=on_h, minute=on_m, second=0, microsecond=0
+            )
+            next_action = "on"
+    else:
+        # Midnight-crossing window (e.g. 06:00 -> 00:00 or 20:00 -> 08:00)
+        on_minutes = (1440 - on_min) + off_min
+        schedule_expected_on = cur_min >= on_min or cur_min < off_min
+        if schedule_expected_on:
+            if cur_min >= on_min:
+                next_dt = (now_local + timedelta(days=1)).replace(
+                    hour=off_h, minute=off_m, second=0, microsecond=0
+                )
+            else:
+                next_dt = now_local.replace(
+                    hour=off_h, minute=off_m, second=0, microsecond=0
+                )
+            next_action = "off"
+        else:
+            next_dt = now_local.replace(
+                hour=on_h, minute=on_m, second=0, microsecond=0
+            )
+            next_action = "on"
+
+    photoperiod = format_photoperiod_label(on_minutes)
+    on_hours = round(on_minutes / 60.0, 2)
+    off_hours = round((1440 - on_minutes) / 60.0, 2)
+
+    minutes_to_transition: int | None = None
+    next_transition_at: str | None = None
+    if next_dt is not None:
+        next_transition_at = next_dt.isoformat()
+        diff_min = int((next_dt - now_local).total_seconds() // 60)
+        minutes_to_transition = max(0, diff_min)
+
+    # Manual override state
+    override_mode = env.get("light_override_mode") or None
+    override_until_raw = env.get("light_override_until") or None
+    override_active = False
+    override_expired = False
+    if override_mode in ("force_on", "force_off", "pause"):
+        if override_until_raw:
+            until_dt = parse_iso_datetime(override_until_raw)
+            if until_dt is not None and now_utc >= until_dt:
+                override_expired = True
+                override_mode = None
+                override_until_raw = None
+            else:
+                override_active = True
+        else:
+            override_active = True
+
+    # Thermal safety cutoff with 2.0 °C hysteresis
+    cutoff_raw = env.get("light_high_temp_cutoff_c")
+    cutoff_c = float(cutoff_raw) if cutoff_raw not in (None, "") else None
+    thermal_cutoff_active = False
+    if enabled and cutoff_c is not None and temp_c is not None:
+        if prev_thermal_cutoff:
+            thermal_cutoff_active = temp_c > (cutoff_c - 2.0)
+        else:
+            thermal_cutoff_active = temp_c >= cutoff_c
+
+    # Determine effective target state & phase
+    target_state: str | None = None
+    phase = "disabled"
+    if enabled:
+        if thermal_cutoff_active:
+            target_state = "off"
+            phase = "thermal_cutoff"
+        elif override_active:
+            if override_mode == "force_on":
+                target_state = "on"
+                phase = "override_on"
+            elif override_mode == "force_off":
+                target_state = "off"
+                phase = "override_off"
+            else:
+                target_state = None
+                phase = "paused"
+        else:
+            target_state = "on" if schedule_expected_on else "off"
+            phase = "day" if schedule_expected_on else "night"
+
+    has_flowering = any(
+        p.get("stage") == "flowering" for p in (active_plants or [])
+    )
+    in_flowering_dark_period = bool(
+        enabled and has_flowering and not schedule_expected_on
+    )
+
+    return {
+        "enabled": enabled,
+        "has_entity": has_entity,
+        "photoperiod": photoperiod,
+        "on_time": on_time_str,
+        "off_time": off_time_str,
+        "on_hours": on_hours,
+        "off_hours": off_hours,
+        "schedule_expected_on": schedule_expected_on,
+        "target_state": target_state,
+        "phase": phase,
+        "override_active": override_active,
+        "override_mode": override_mode,
+        "override_until": override_until_raw,
+        "override_expired": override_expired,
+        "thermal_cutoff_active": thermal_cutoff_active,
+        "high_temp_cutoff_c": cutoff_c,
+        "auto_stage_flip": bool(env.get("light_auto_stage_flip")),
+        "next_transition_at": next_transition_at,
+        "next_transition_action": next_action,
+        "minutes_to_transition": minutes_to_transition,
+        "in_flowering_dark_period": in_flowering_dark_period,
+    }
