@@ -17,11 +17,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .calculations import (
+    allocate_energy_and_costs,
     build_clone_lineage_trees,
     build_pedigree_tree,
     calculate_dew_point_c,
     calculate_vpd_kpa,
     compute_clone_stats,
+    compute_energy_step_delta,
     compute_germination_rate_pct,
     compute_harvest_metrics,
     compute_pheno_overall_score,
@@ -31,9 +33,12 @@ from .calculations import (
     evaluate_light_schedule,
     evaluate_range_status,
     get_effective_vpd_targets,
+    normalize_tariff_rate,
     parse_iso_datetime,
     suggest_presets_for_plant,
     to_celsius,
+    to_kwh,
+    to_watts,
 )
 from .const import (
     ACTIVE_STAGES,
@@ -392,9 +397,20 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             plants_map[pid] = enriched_plant
 
-        # Enrich environments with live HA sensors + VPD
+        # Enrich environments with live HA sensors + VPD + Light Schedule + Energy
         envs_map: dict[str, dict[str, Any]] = {}
         alerts_count = 0
+        raw_energy_snaps: list[dict[str, Any]] = snapshot.get("energy_snapshots", [])
+        raw_expenses: list[dict[str, Any]] = snapshot.get("grow_expenses", [])
+        now_local = dt_util.now()
+        today_local_str = now_local.date().isoformat()
+        now_utc_sample = datetime.now(UTC)
+        now_utc_iso_str = now_utc_sample.replace(microsecond=0).isoformat()
+        today_snap_by_env: dict[str, dict[str, Any]] = {
+            s["environment_id"]: s
+            for s in raw_energy_snaps
+            if s.get("snapshot_date") == today_local_str
+        }
 
         for env in raw_envs:
             eid = env["id"]
@@ -405,10 +421,15 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "light_entity_id",
                 "exhaust_entity_id",
                 "humidifier_entity_id",
+                "tariff_entity_id",
             ):
                 ent_id = env.get(key)
                 if ent_id:
                     tracked_entity_ids.add(ent_id)
+            for list_key in ("power_entity_ids", "energy_entity_ids"):
+                for ent_id in env.get(list_key) or []:
+                    if ent_id:
+                        tracked_entity_ids.add(ent_id)
 
             raw_temp, temp_unit = self._read_float_state(env.get("temp_entity_id"))
             temp_c = (
@@ -479,18 +500,112 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             light_eval = evaluate_light_schedule(
                 env_eff,
-                dt_util.now(),
+                now_local,
                 temp_c=temp_c,
                 prev_thermal_cutoff=self._thermal_cutoff_active.get(eid, False),
                 active_plants=active_env_plants,
             )
             self._thermal_cutoff_active[eid] = light_eval["thermal_cutoff_active"]
 
+            # Live Power (W), Energy (kWh), & Tariff integration (Issue #12)
+            power_ids: list[str] = env_eff.get("power_entity_ids") or []
+            energy_ids: list[str] = env_eff.get("energy_entity_ids") or []
+            power_vals: list[float] = []
+            for p_eid in power_ids:
+                p_val, p_unit = self._read_float_state(p_eid)
+                if p_val is not None:
+                    power_vals.append(to_watts(p_val, p_unit))
+            power_w = round(sum(power_vals), 1) if power_vals else None
+
+            energy_readings_kwh: dict[str, float] = {}
+            for e_eid in energy_ids:
+                e_val, e_unit = self._read_float_state(e_eid)
+                if e_val is not None:
+                    energy_readings_kwh[e_eid] = to_kwh(e_val, e_unit)
+
+            raw_tariff, tariff_unit = self._read_float_state(
+                env_eff.get("tariff_entity_id")
+            )
+            if raw_tariff is not None:
+                effective_tariff = round(
+                    normalize_tariff_rate(raw_tariff, tariff_unit), 4
+                )
+            elif env_eff.get("electricity_rate") is not None:
+                effective_tariff = float(env_eff["electricity_rate"])
+            else:
+                effective_tariff = None
+
+            if power_ids or energy_ids:
+                prev_readings = env_eff.get("last_energy_readings") or {}
+                step = compute_energy_step_delta(
+                    energy_readings_kwh=energy_readings_kwh,
+                    prev_energy_readings_kwh=prev_readings,
+                    power_w=power_w,
+                    last_sample_at=env_eff.get("last_energy_sample_at"),
+                    now_utc=now_utc_sample,
+                    tariff_rate=effective_tariff,
+                )
+                prev_dt = parse_iso_datetime(env_eff.get("last_energy_sample_at"))
+                should_persist = (
+                    step["delta_kwh"] > 0
+                    or step["updated_readings"] != prev_readings
+                    or prev_dt is None
+                    or (now_utc_sample - prev_dt).total_seconds() >= 25.0
+                )
+                if should_persist:
+                    rec_env = await self.db.async_record_energy_step(
+                        eid,
+                        delta_kwh=step["delta_kwh"],
+                        delta_cost=step["delta_cost"],
+                        power_w=power_w,
+                        sample_at_iso=now_utc_iso_str,
+                        snapshot_date=today_local_str,
+                        updated_readings=step["updated_readings"],
+                    )
+                    if rec_env is not None:
+                        env_eff = rec_env
+                        if step["delta_kwh"] > 0 or step["delta_cost"] > 0:
+                            cur_snap = today_snap_by_env.get(eid)
+                            if cur_snap is not None:
+                                cur_snap["kwh_total"] = round(
+                                    float(cur_snap.get("kwh_total") or 0.0)
+                                    + step["delta_kwh"],
+                                    6,
+                                )
+                                cur_snap["cost_total"] = round(
+                                    float(cur_snap.get("cost_total") or 0.0)
+                                    + step["delta_cost"],
+                                    6,
+                                )
+                            else:
+                                new_snap = {
+                                    "environment_id": eid,
+                                    "snapshot_date": today_local_str,
+                                    "kwh_total": step["delta_kwh"],
+                                    "cost_total": step["delta_cost"],
+                                    "avg_power_w": power_w,
+                                    "peak_power_w": power_w,
+                                }
+                                raw_energy_snaps.append(new_snap)
+                                today_snap_by_env[eid] = new_snap
+
+            today_snap = today_snap_by_env.get(eid) or {}
+            cum_kwh = round(float(env_eff.get("cumulative_energy_kwh") or 0.0), 3)
+            cum_cost = round(float(env_eff.get("cumulative_energy_cost") or 0.0), 2)
+
             envs_map[eid] = {
                 **env_eff,
                 "light_schedule_enabled": bool(env_eff.get("light_schedule_enabled")),
                 "light_auto_stage_flip": bool(env_eff.get("light_auto_stage_flip")),
                 "light_schedule_state": light_eval,
+                "power_w": power_w,
+                "effective_tariff_rate": effective_tariff,
+                "cumulative_energy_kwh": cum_kwh,
+                "cumulative_energy_cost": cum_cost,
+                "today_energy_kwh": round(float(today_snap.get("kwh_total") or 0.0), 3),
+                "today_energy_cost": round(
+                    float(today_snap.get("cost_total") or 0.0), 2
+                ),
                 "vpd_entity_id": vpd_entity_id,
                 "temperature_c": temp_c,
                 "temperature_raw": raw_temp,
@@ -1027,6 +1142,40 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             enriched_seed_batches, list(plants_map.values())
         )
 
+        # Allocate energy & consumable costs across plants, harvests & cycles (Issue #12)
+        energy_alloc = allocate_energy_and_costs(
+            envs_map,
+            plants_map,
+            raw_energy_snaps,
+            raw_expenses,
+            today_iso=today_local_str,
+        )
+        for pid, p_obj in plants_map.items():
+            ec_info = energy_alloc["per_plant"].get(pid, {})
+            p_obj["energy_cost"] = ec_info
+            if p_obj.get("harvest"):
+                p_obj["harvest"]["energy_cost"] = ec_info
+        for h_obj in enriched_harvests:
+            h_obj["energy_cost"] = energy_alloc["per_plant"].get(
+                h_obj.get("plant_id") or "", {}
+            )
+        for cyc_obj in enriched_cycles:
+            cyc_obj["energy_cost"] = energy_alloc["per_cycle"].get(cyc_obj["id"], {})
+
+        enriched_expenses = [
+            {
+                **exp,
+                "plant_name": (
+                    plants_map[exp["plant_id"]]["name"]
+                    if exp.get("plant_id") in plants_map
+                    else None
+                ),
+                "environment_name": env_name_map.get(exp.get("environment_id") or ""),
+                "grow_cycle_name": cycle_name_map.get(exp.get("grow_cycle_id") or ""),
+            }
+            for exp in raw_expenses
+        ]
+
         self._rebind_state_listeners(tracked_entity_ids)
 
         result = {
@@ -1050,6 +1199,8 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "dosing_runs": enriched_dosing_runs,
             "fertigation_schedules": fert_by_plant,
             "fertigation_events": enriched_fert_events,
+            "energy_snapshots": raw_energy_snaps[:180],
+            "grow_expenses": enriched_expenses,
             "summary": {
                 "active_plants": active_plant_count,
                 "total_plants": len(plants_map),
@@ -1078,6 +1229,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "active_fertigation": sum(
                     1 for s in fert_by_plant.values() if s.get("mode") != "off"
                 ),
+                **energy_alloc["summary"],
             },
         }
         self.fertigation.schedule_background_check(result)

@@ -55,6 +55,15 @@ export const SEED_TYPE_META = {
   landrace:   { label: "Landrace",   icon: "🌍", cls: "badge-muted" },
 };
 
+export const EXPENSE_CATEGORY_META = {
+  seeds:       { label: "Seeds / Clones", icon: "🌰", cls: "badge-ok" },
+  substrate:   { label: "Substrate / Pots", icon: "🪨", cls: "badge-muted" },
+  nutrients:   { label: "Nutrients", icon: "🧪", cls: "badge-info" },
+  equipment:   { label: "Equipment", icon: "⚙️", cls: "badge-warn" },
+  electricity: { label: "Electricity", icon: "⚡", cls: "badge-warn" },
+  other:       { label: "Other", icon: "💵", cls: "badge-muted" },
+};
+
 export const DOSING_ROLE_META = {
   silica:   { label: "Silica",     icon: "🪨", order: 10 },
   cal_mag:  { label: "Cal-Mag",    icon: "🦴", order: 20 },
@@ -286,6 +295,25 @@ export class IGroApi {
       duration_minutes,
       until_next_cycle,
     });
+  }
+
+  async resetEnvironmentEnergy(environment_id) {
+    return this.hass.callWS({
+      type: "igro/environments/reset_energy",
+      environment_id,
+    });
+  }
+
+  async createExpense(data) {
+    return this.hass.callWS({ type: "igro/expenses/create", data });
+  }
+
+  async updateExpense(expense_id, data) {
+    return this.hass.callWS({ type: "igro/expenses/update", expense_id, data });
+  }
+
+  async deleteExpense(expense_id) {
+    return this.hass.callWS({ type: "igro/expenses/delete", expense_id });
   }
 
   async createPlant(data) {

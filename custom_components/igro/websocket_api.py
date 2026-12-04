@@ -24,6 +24,7 @@ from .const import (
     EVENT_HARVEST_RECORDED,
     EVENT_LOG_CREATED,
     EVENT_STAGE_CHANGED,
+    EXPENSE_CATEGORIES,
     FERTIGATION_MODES,
     FERTIGATION_SCHEDULE_TYPES,
     GROW_MEDIUMS,
@@ -57,7 +58,11 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_update_environment,
         ws_set_light_schedule,
         ws_override_light,
+        ws_reset_environment_energy,
         ws_delete_environment,
+        ws_create_expense,
+        ws_update_expense,
+        ws_delete_expense,
         ws_create_plant,
         ws_update_plant,
         ws_set_plant_stage,
@@ -175,6 +180,8 @@ async def ws_get_state(
                 data.get("fertigation_schedules", {}).values()
             ),
             "fertigation_events": data.get("fertigation_events", []),
+            "energy_snapshots": data.get("energy_snapshots", []),
+            "grow_expenses": data.get("grow_expenses", []),
             "summary": data.get("summary", {}),
             "meta": {
                 "stages": GROW_STAGES,
@@ -194,7 +201,9 @@ async def ws_get_state(
                 "fertigation_modes": FERTIGATION_MODES,
                 "fertigation_schedule_types": FERTIGATION_SCHEDULE_TYPES,
                 "dosing_channel_roles": DOSING_CHANNEL_ROLES,
+                "expense_categories": EXPENSE_CATEGORIES,
                 "temperature_unit": hass.config.units.temperature_unit,
+                "currency": hass.config.currency or "USD",
             },
         },
     )
@@ -215,6 +224,8 @@ def ws_list_ha_entities(
     controls: list[dict[str, str]] = []
     cameras: list[dict[str, str]] = []
     sensors: list[dict[str, str]] = []
+    power: list[dict[str, str]] = []
+    energy: list[dict[str, str]] = []
     binary_sensors: list[dict[str, str]] = []
     numbers: list[dict[str, str]] = []
 
@@ -257,6 +268,10 @@ def ws_list_ha_entities(
                 moisture.append(item)
             if dc == "carbon_dioxide" or "co2" in eid or unit == "ppm":
                 co2.append(item)
+            if dc == "power" or unit in ("w", "kw", "mw"):
+                power.append(item)
+            if dc == "energy" or unit in ("kwh", "wh", "mwh"):
+                energy.append(item)
 
     connection.send_result(
         msg["id"],
@@ -265,6 +280,8 @@ def ws_list_ha_entities(
             "humidity": humidity,
             "moisture": moisture,
             "co2": co2,
+            "power": power,
+            "energy": energy,
             "controls": controls,
             "cameras": cameras,
             "sensors": sensors,
@@ -387,6 +404,105 @@ async def ws_override_light(
         connection.send_error(msg["id"], "not_found", "Environment not found")
         return
     connection.send_result(msg["id"], {"environment": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/environments/reset_energy",
+        vol.Required("environment_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_reset_environment_energy(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Reset cumulative energy and cost counters for an environment."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_reset_environment_energy(
+        msg["environment_id"]
+    )
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Environment not found")
+        return
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"environment": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/expenses/create",
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_create_expense(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create a grow consumable / expense entry."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    created = await coordinator.db.async_create_expense(msg["data"])
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"expense": created})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/expenses/update",
+        vol.Required("expense_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_update_expense(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update a grow expense entry."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_update_expense(
+        msg["expense_id"], msg["data"]
+    )
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Expense not found")
+        return
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"expense": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/expenses/delete",
+        vol.Required("expense_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_delete_expense(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a grow expense entry."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    deleted = await coordinator.db.async_delete_expense(msg["expense_id"])
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"deleted": deleted})
 
 
 @websocket_api.websocket_command(
@@ -1475,6 +1591,21 @@ def _format_plant_report_markdown(report: dict[str, Any]) -> str:
                 "",
             ]
         )
+    ec = report.get("energy_cost") or {}
+    if ec and (ec.get("allocated_kwh") or ec.get("total_cost")):
+        cur = ec.get("currency") or "$"
+        lines.extend(
+            [
+                "## Energy & Cost-Per-Gram",
+                f"- **Allocated Energy:** {ec.get('allocated_kwh', 0)} kWh",
+                f"- **Electricity Cost:** {cur}{ec.get('electricity_cost', 0):.2f}",
+                f"- **Consumables Cost:** {cur}{ec.get('consumables_cost', 0):.2f}",
+                f"- **Total Grow Cost:** {cur}{ec.get('total_cost', 0):.2f}",
+                f"- **Cost per Gram:** {f'{cur}{ec[\"cost_per_gram\"]:.2f}/g' if ec.get('cost_per_gram') is not None else '—'}",
+                f"- **Yield Efficiency:** {f'{ec[\"grams_per_kwh\"]} g/kWh' if ec.get('grams_per_kwh') is not None else '—'}",
+                "",
+            ]
+        )
     if report.get("stage_history"):
         lines.append("## Stage History")
         for st in report["stage_history"]:
@@ -1520,6 +1651,9 @@ async def ws_export_plant_report(
     if report is None:
         connection.send_error(msg["id"], "not_found", "Plant not found")
         return
+    plant_live = (coordinator.data or {}).get("plants", {}).get(msg["plant_id"]) or {}
+    if plant_live.get("energy_cost"):
+        report["energy_cost"] = plant_live["energy_cost"]
     safe_slug = "".join(
         c if c.isalnum() or c in ("-", "_") else "_"
         for c in report["plant"]["name"].lower()
