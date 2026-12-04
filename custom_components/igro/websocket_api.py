@@ -1594,6 +1594,10 @@ def _format_plant_report_markdown(report: dict[str, Any]) -> str:
     ec = report.get("energy_cost") or {}
     if ec and (ec.get("allocated_kwh") or ec.get("total_cost")):
         cur = ec.get("currency") or "$"
+        cpg = ec.get("cost_per_gram")
+        gpk = ec.get("grams_per_kwh")
+        cpg_str = f"{cur}{cpg:.2f}/g" if cpg is not None else "—"
+        gpk_str = f"{gpk} g/kWh" if gpk is not None else "—"
         lines.extend(
             [
                 "## Energy & Cost-Per-Gram",
@@ -1601,8 +1605,8 @@ def _format_plant_report_markdown(report: dict[str, Any]) -> str:
                 f"- **Electricity Cost:** {cur}{ec.get('electricity_cost', 0):.2f}",
                 f"- **Consumables Cost:** {cur}{ec.get('consumables_cost', 0):.2f}",
                 f"- **Total Grow Cost:** {cur}{ec.get('total_cost', 0):.2f}",
-                f"- **Cost per Gram:** {f'{cur}{ec[\"cost_per_gram\"]:.2f}/g' if ec.get('cost_per_gram') is not None else '—'}",
-                f"- **Yield Efficiency:** {f'{ec[\"grams_per_kwh\"]} g/kWh' if ec.get('grams_per_kwh') is not None else '—'}",
+                f"- **Cost per Gram:** {cpg_str}",
+                f"- **Yield Efficiency:** {gpk_str}",
                 "",
             ]
         )
