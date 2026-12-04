@@ -1,10 +1,10 @@
 # 🌱 iGro — Plant Grow Cycle Manager for Home Assistant
 
-**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
+**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light automation, energy/cost tracking, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
 
 ---
 
-## ✨ Features (`v1.0.0`)
+## ✨ Features (`v1.2.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -40,6 +40,20 @@
   - Grow Lights, Exhaust Fans, Humidifiers, and Cameras
 - Real-time **Leaf VPD (kPa)** & **Dew Point** calculations with configurable leaf temperature offset (default `-2.0 °C` for LED canopies).
 - **Stage-aware VPD targets** (or custom per-tent min/max overrides for VPD, Temp, and Humidity) with native `binary_sensor` alert entities for instant HA notifications or climate automations.
+
+### 💡 Automated Light On/Off Schedule Control
+- Automatically toggles each Environment's linked Home Assistant `switch.*`, `light.*`, or `input_boolean.*` grow light entity according to your local photoperiod schedule.
+- Quick photoperiod presets (**24/0**, **20/4**, **18/6**, **12/12**, **0/24**) plus custom daytime and **midnight-crossing overnight windows** (e.g., `20:00 → 08:00` for off-peak power).
+- **Startup & Power-Loss Reconciliation**: Checks every 30 seconds and on HA state changes so lights recover cleanly after power outages or Home Assistant restarts.
+- **Quick Light Timer & Manual Override Modal (`💡 Lights`)**: View live switch state and countdown to next on/off transition on Environment cards, pause the timer, or force lights ON/OFF temporarily (`30m`, `1h`, `2h`, `Until next transition`, or `Indefinite`) — with a **⚠️ Flowering Dark-Period Warning** during flower dark hours.
+- Optional **Stage-Aware Auto-Flip** (`18/6` Veg ↔ `12/12` Flower) and **High-Temp Safety Cutoff (°C)** with `2 °C` hysteresis.
+
+### ⚡ Grow Energy & Cost-Per-Gram Tracking
+- Bind one or more Home Assistant **Power (`W`/`kW`)** and/or **Cumulative Energy (`kWh`/`Wh`)** sensors per Environment — tracks exact cumulative `kWh` deltas (safely handling smart-plug counter resets) with automatic **Riemann wattage-to-kWh integration** fallback if only power sensors are bound.
+- **Fixed & Dynamic Time-of-Use Tariffs**: Configure a fixed electricity rate or bind a live Home Assistant tariff sensor (auto-normalizing `p/kWh` / `c/kWh` rates like Octopus Agile to main currency).
+- **Consumables & Expenses Log**: Track seeds, substrate, nutrients, equipment, and utility costs linked to a Plant, Grow Cycle, or Environment.
+- **Automatic Cost-Per-Gram & Yield Efficiency**: Allocates daily tent energy across active plants by active days and computes **allocated kWh**, **electricity cost**, **consumables cost**, **total grow cost**, **Cost / Gram**, and **g / kWh** on Environment cards, Plant profiles, Harvest Archive cards, Grow Cycles, and exported Markdown/JSON reports.
+- Native `sensor.<env>_energy` (`total_increasing`, `kWh`) is directly compatible with the **Home Assistant Energy Dashboard**.
 
 ### 📓 Grow Journal, Nutrient Presets & Auto-Scaling
 - Log **Watering**, **Feeding (Nutrients)**, **Training (LST, Topping, FIM, SCROG, Mainlining, etc.)**, **Defoliation**, **Measurements (Height)**, **Transplant**, **Flush**, **Pest/Issue**, **Pollination**, **Reversal (STS/CS)**, and **Notes**.
@@ -122,8 +136,9 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 | **Global Hub** | `sensor` | Active Plants, Environments, Active Alerts, Total Dry Yield, Due Reminders |
 | **Global Hub** | `calendar` | Grow Schedule (active reminders, recurring projections, scheduled stage transitions, planned logs) |
 | **Global Hub** | `todo` | Grow Tasks (bidirectional HA To-Do list synced with iGro reminders) |
-| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants |
+| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants, Photoperiod, Power (`W`), Energy (`kWh`, Energy Dashboard compatible), Electricity Cost |
 | **Environment** | `binary_sensor` | VPD Alert, Temperature Alert, Humidity Alert |
+| **Environment** | `switch` | Light Schedule (enable/disable automated light switch timer) |
 | **Plant** | `sensor` | Grow Stage, Total Grow Days, Stage Days, Days Since Watered, Last pH, Last EC, Soil Moisture, Height, Harvest Dry Yield, Next Feed, Daily Fertigation Volume |
 | **Plant** | `select` | Stage, Fertigation Mode (`off` / `scheduled` / `moisture_triggered`) |
 | **Plant** | `number` | Feeds Per Day (`1–24`), Feed Shot Duration (`1–300 s`) |
@@ -149,9 +164,11 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.mix_reservoir_batch` — Execute an ordered dosing batch mix from a saved Nutrient Preset
 - `igro.dose_channel` — Dispense a calibrated mL volume on a single peristaltic channel
 - `igro.emergency_stop` — Immediately shut off all pumps, valves, and dosing relays and pause automated fertigation
+- `igro.set_light_schedule` / `igro.override_light` — Configure automated light on/off schedules or apply timed/manual light overrides
+- `igro.log_expense` — Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
 
 ### Home Assistant Events
-`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
+`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
 
 ---
 
@@ -216,8 +233,7 @@ action:
 
 ---
 
-## 🗺️ Post-v1.0.0 Roadmap
-- **Lighting & DLI / PPFD Tracking (#4)**: Photoperiod schedules, canopy PPFD sensors, and daily light integral targets.
+## 🗺️ Upcoming Roadmap
+- **Lighting & DLI / PPFD Tracking (#4)**: Canopy PPFD / Lux sensor binding and daily light integral (DLI) targets.
 - **Closed-Loop Climate Control & ESPHome MIMO Sync (#5, #6)**: Stage-aware climate setpoints driving exhaust, humidifiers, heaters, and light dimming.
-- **Grow Energy & Cost-Per-Gram Tracking (#12)**: Track kWh power usage, utility cost, and total cost per dry gram harvested.
 - **Timelapse Video/GIF Generator (#3)**: Export MP4/GIF timelapses directly from your plant Photo Journal.
