@@ -641,11 +641,11 @@ set_climate_mode:
       selector:
         select:
           options:
-            - off
-            - manual
-            - auto_vpd
-            - auto_climate
-            - esphome_mimo
+            - "off"
+            - "manual"
+            - "auto_vpd"
+            - "auto_climate"
+            - "esphome_mimo"
 
 sync_controller:
   name: Sync ESPHome MIMO controller setpoints
