@@ -5,6 +5,7 @@
 import {
   BREEDING_GENERATIONS,
   DOSING_ROLE_META,
+  EXPENSE_CATEGORY_META,
   FERTIGATION_MODE_META,
   LOG_TYPE_META,
   NUTRIENT_UNITS,
@@ -19,8 +20,35 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.1.0";
-import { renderLineChartSvg } from "./charts.js?v=1.1.0";
+} from "./api.js?v=1.2.0";
+import { renderLineChartSvg } from "./charts.js?v=1.2.0";
+
+function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
+  const selSet = new Set(selected || []);
+  const allItems = [...entities];
+  for (const sid of selSet) {
+    if (!allItems.some((e) => e.entity_id === sid)) {
+      allItems.push({ entity_id: sid, name: sid, state: "" });
+    }
+  }
+  if (!allItems.length) {
+    return `<div style="font-size:12px;color:var(--igro-text-muted);padding:8px;border:1px dashed var(--igro-border);border-radius:8px;">${escapeHtml(emptyLabel)}</div>`;
+  }
+  return `
+    <div style="max-height:130px;overflow-y:auto;border:1px solid var(--igro-border);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:5px;background:var(--igro-surface-2);">
+      ${allItems
+        .map(
+          (e) => `
+        <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" name="${escapeHtml(fieldName)}" value="${escapeHtml(e.entity_id)}" ${selSet.has(e.entity_id) ? "checked" : ""} />
+          <span><strong>${escapeHtml(e.name)}</strong> <span style="color:var(--igro-text-muted);">(${escapeHtml(e.entity_id)})</span></span>
+        </label>
+      `
+        )
+        .join("")}
+    </div>
+  `;
+}
 
 function entityOptionsHtml(entities = [], selected = "", placeholder = "None") {
   const opts = [`<option value="">${escapeHtml(placeholder)}</option>`];
@@ -295,6 +323,39 @@ export function renderEnvironmentModal(env, state, haEntities) {
                   <span>Auto-flip 18/6 ↔ 12/12 on Stage</span>
                 </label>
               </div>
+
+              <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">⚡ Energy, Power &amp; Electricity Cost Tracking</div>
+
+              <div class="form-field full">
+                <label class="form-label">Power Sensors (W / kW — live draw &amp; Riemann kWh fallback)</label>
+                ${entityCheckListHtml(haEntities.power, env?.power_entity_ids, "power_entity_ids", "No W/kW power sensors found in Home Assistant.")}
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Cumulative Energy Sensors (kWh / Wh — preferred for exact kWh)</label>
+                ${entityCheckListHtml(haEntities.energy, env?.energy_entity_ids, "energy_entity_ids", "No kWh/Wh energy sensors found in Home Assistant.")}
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Live Tariff Sensor (optional — e.g. Octopus Agile / Time-of-Use)</label>
+                <select class="select" name="tariff_entity_id">
+                  ${entityOptionsHtml(haEntities.sensors, env?.tariff_entity_id, "None (use fixed electricity rate below)")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Fixed Electricity Rate (per kWh)</label>
+                <input class="input" type="number" step="0.001" min="0" name="electricity_rate" placeholder="e.g. 0.28" value="${env?.electricity_rate ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Currency Symbol</label>
+                <input class="input" name="currency" maxlength="6" placeholder="e.g. $, £, €" value="${escapeHtml(env?.currency || (state.meta?.currency === "GBP" ? "£" : state.meta?.currency === "EUR" ? "€" : "$"))}" />
+              </div>
+              ${
+                isEdit && (env?.cumulative_energy_kwh > 0 || env?.cumulative_energy_cost > 0)
+                  ? `<div class="form-field full" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;">
+                      <span>Tracked so far: <strong>${env.cumulative_energy_kwh} kWh</strong> · <strong>${escapeHtml(env.currency || "$")}${Number(env.cumulative_energy_cost || 0).toFixed(2)}</strong></span>
+                      <button type="button" class="btn btn-sm btn-danger" data-reset-env-energy="${escapeHtml(env.id)}">↺ Reset Counters</button>
+                    </div>`
+                  : ""
+              }
 
               <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">🎯 Target Alert Ranges (optional — VPD auto-adapts to plant stage if blank)</div>
 
@@ -2850,6 +2911,83 @@ export function renderLightControlModal(env) {
         <div class="modal-footer">
           <button type="button" class="btn" data-close-modal="1">Close</button>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderExpenseModal(expense, state) {
+  const isEdit = Boolean(expense?.id);
+  const cats = Object.entries(EXPENSE_CATEGORY_META);
+  const defaultCur =
+    expense?.currency ||
+    (state.meta?.currency === "GBP" ? "£" : state.meta?.currency === "EUR" ? "€" : "$");
+  const today = (expense?.incurred_at || new Date().toISOString()).slice(0, 10);
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:520px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">${isEdit ? "✏️ Edit Grow Expense" : "💵 Log Grow Expense / Consumable"}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="expense-form">
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="form-field full">
+                <label class="form-label">Item / Expense Title *</label>
+                <input class="input" name="title" required placeholder="e.g. Coco Coir 50L + Perlite, Athena Pro Pack..." value="${escapeHtml(expense?.title || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Category</label>
+                <select class="select" name="category">
+                  ${cats.map(([k, m]) => `<option value="${k}" ${(expense?.category || "nutrients") === k ? "selected" : ""}>${m.icon} ${m.label}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Date</label>
+                <input class="input" type="date" name="incurred_at" value="${escapeHtml(today)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Amount *</label>
+                <input class="input" type="number" step="0.01" min="0" required name="amount" placeholder="e.g. 45.00" value="${expense?.amount ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Currency</label>
+                <input class="input" name="currency" maxlength="6" value="${escapeHtml(defaultCur)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Grow Cycle (optional)</label>
+                <select class="select" name="grow_cycle_id">
+                  <option value="">None</option>
+                  ${(state.grow_cycles || []).map((c) => `<option value="${escapeHtml(c.id)}" ${expense?.grow_cycle_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Environment / Tent (optional)</label>
+                <select class="select" name="environment_id">
+                  <option value="">None</option>
+                  ${(state.environments || []).map((e) => `<option value="${escapeHtml(e.id)}" ${expense?.environment_id === e.id ? "selected" : ""}>${escapeHtml(e.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Specific Plant (optional — allocates 100% to this plant)</label>
+                <select class="select" name="plant_id">
+                  <option value="">Split across Cycle / Tent</option>
+                  ${(state.plants || []).map((p) => `<option value="${escapeHtml(p.id)}" ${expense?.plant_id === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Vendor, pack size, receipt notes...">${escapeHtml(expense?.notes || "")}</textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? "Save Expense" : "Log Expense"}</button>
+          </div>
+        </form>
       </div>
     </div>
   `;

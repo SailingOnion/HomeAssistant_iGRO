@@ -15,8 +15,10 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    UnitOfEnergy,
     UnitOfLength,
     UnitOfMass,
+    UnitOfPower,
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
@@ -200,6 +202,49 @@ ENVIRONMENT_SENSORS: tuple[IGroSensorDesc, ...] = (
             "minutes_to_transition": (e.get("light_schedule_state") or {}).get(
                 "minutes_to_transition"
             ),
+        },
+    ),
+    IGroSensorDesc(
+        key="power",
+        name="Power",
+        icon="mdi:flash",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_fn=lambda e: e.get("power_w"),
+        attrs_fn=lambda e: {
+            "power_entity_ids": e.get("power_entity_ids") or [],
+            "light_wattage": e.get("light_wattage"),
+        },
+    ),
+    IGroSensorDesc(
+        key="energy",
+        name="Energy",
+        icon="mdi:lightning-bolt-circle",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=lambda e: e.get("cumulative_energy_kwh", 0.0),
+        attrs_fn=lambda e: {
+            "today_energy_kwh": e.get("today_energy_kwh", 0.0),
+            "energy_entity_ids": e.get("energy_entity_ids") or [],
+            "power_entity_ids": e.get("power_entity_ids") or [],
+            "last_sample_at": e.get("last_energy_sample_at"),
+        },
+    ),
+    IGroSensorDesc(
+        key="electricity_cost",
+        name="Electricity Cost",
+        icon="mdi:currency-usd",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=lambda e: e.get("cumulative_energy_cost", 0.0),
+        attrs_fn=lambda e: {
+            "today_energy_cost": e.get("today_energy_cost", 0.0),
+            "effective_tariff_rate": e.get("effective_tariff_rate"),
+            "tariff_entity_id": e.get("tariff_entity_id"),
+            "electricity_rate": e.get("electricity_rate"),
+            "currency_symbol": e.get("currency") or "$",
         },
     ),
 )
@@ -420,6 +465,12 @@ class IGroEnvironmentSensor(IGroEnvironmentEntity, SensorEntity):
         super().__init__(coordinator, env_id)
         self.entity_description = desc
         self._attr_unique_id = f"{DOMAIN}_env_{env_id}_{desc.key}"
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.entity_description.key == "electricity_cost":
+            return self.hass.config.currency or "USD"
+        return self.entity_description.native_unit_of_measurement
 
     @property
     def native_value(self) -> Any:

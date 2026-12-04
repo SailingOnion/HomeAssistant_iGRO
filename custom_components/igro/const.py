@@ -228,6 +228,17 @@ SERVICE_DOSE_CHANNEL = "dose_channel"
 SERVICE_EMERGENCY_STOP = "emergency_stop"
 SERVICE_SET_LIGHT_SCHEDULE = "set_light_schedule"
 SERVICE_OVERRIDE_LIGHT = "override_light"
+SERVICE_LOG_EXPENSE = "log_expense"
+
+# Consumable / grow expense categories
+EXPENSE_CATEGORIES: list[str] = [
+    "seeds",
+    "substrate",
+    "nutrients",
+    "equipment",
+    "electricity",
+    "other",
+]
 
 # Light schedule presets (label -> on_hours)
 LIGHT_SCHEDULE_PRESETS: dict[str, int] = {

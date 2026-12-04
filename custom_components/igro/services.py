@@ -20,6 +20,7 @@ from .const import (
     EVENT_HARVEST_RECORDED,
     EVENT_LOG_CREATED,
     EVENT_STAGE_CHANGED,
+    EXPENSE_CATEGORIES,
     GROW_STAGES,
     LOG_TYPES,
     SERVICE_ADVANCE_STAGE,
@@ -31,6 +32,7 @@ from .const import (
     SERVICE_EMERGENCY_STOP,
     SERVICE_FERTIGATE_PLANT,
     SERVICE_LOG_ACTION,
+    SERVICE_LOG_EXPENSE,
     SERVICE_MIX_RESERVOIR_BATCH,
     SERVICE_OVERRIDE_LIGHT,
     SERVICE_RECORD_HARVEST,
@@ -580,6 +582,40 @@ async def async_register_services(hass: HomeAssistant) -> None:
             until_next_cycle=bool(call.data.get("until_next_cycle", False)),
         )
 
+    async def handle_log_expense(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        plant_id = (
+            _resolve_plant_id(coordinator, call.data["plant"])
+            if call.data.get("plant")
+            else None
+        )
+        env_id = (
+            _resolve_environment_id(coordinator, call.data["environment"])
+            if call.data.get("environment")
+            else None
+        )
+        cycle_id = None
+        if call.data.get("grow_cycle"):
+            cref = call.data["grow_cycle"].strip().lower()
+            for cyc in (coordinator.data or {}).get("grow_cycles", []):
+                if cyc["id"] == call.data["grow_cycle"] or cyc["name"].strip().lower() == cref:
+                    cycle_id = cyc["id"]
+                    break
+        await coordinator.db.async_create_expense(
+            {
+                "title": call.data["title"],
+                "category": call.data.get("category", "nutrients"),
+                "amount": float(call.data["amount"]),
+                "currency": call.data.get("currency") or "$",
+                "plant_id": plant_id,
+                "environment_id": env_id,
+                "grow_cycle_id": cycle_id,
+                "incurred_at": call.data.get("incurred_at"),
+                "notes": call.data.get("notes"),
+            }
+        )
+        await coordinator.async_request_refresh()
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_FERTIGATE_PLANT,
@@ -659,6 +695,27 @@ async def async_register_services(hass: HomeAssistant) -> None:
         ),
     )
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_LOG_EXPENSE,
+        handle_log_expense,
+        schema=vol.Schema(
+            {
+                vol.Required("title"): cv.string,
+                vol.Required("amount"): vol.Coerce(float),
+                vol.Optional("category", default="nutrients"): vol.In(
+                    EXPENSE_CATEGORIES
+                ),
+                vol.Optional("currency"): cv.string,
+                vol.Optional("plant"): cv.string,
+                vol.Optional("environment"): cv.string,
+                vol.Optional("grow_cycle"): cv.string,
+                vol.Optional("incurred_at"): cv.string,
+                vol.Optional("notes"): cv.string,
+            }
+        ),
+    )
+
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
     """Unregister iGro services on unload."""
@@ -677,6 +734,7 @@ async def async_unregister_services(hass: HomeAssistant) -> None:
         SERVICE_EMERGENCY_STOP,
         SERVICE_SET_LIGHT_SCHEDULE,
         SERVICE_OVERRIDE_LIGHT,
+        SERVICE_LOG_EXPENSE,
     ):
         if hass.services.has_service(DOMAIN, svc):
             hass.services.async_remove(DOMAIN, svc)

@@ -36,7 +36,7 @@ from .const import (
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def utc_now_iso() -> str:
@@ -73,6 +73,29 @@ def _deserialize_preset(row: sqlite3.Row) -> dict[str, Any]:
             data["nutrients"] = []
     else:
         data["nutrients"] = []
+    return data
+
+
+def _deserialize_environment(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    data = dict(row)
+    for col, out_key, default_val in (
+        ("power_entity_ids_json", "power_entity_ids", []),
+        ("energy_entity_ids_json", "energy_entity_ids", []),
+        ("last_energy_readings_json", "last_energy_readings", {}),
+    ):
+        raw = data.pop(col, None)
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                data[out_key] = (
+                    parsed if isinstance(parsed, type(default_val)) else default_val
+                )
+            except (ValueError, TypeError):
+                data[out_key] = default_val
+        else:
+            data[out_key] = default_val
     return data
 
 
@@ -128,6 +151,15 @@ class IGroDatabase:
                     light_override_until TEXT,
                     light_high_temp_cutoff_c REAL,
                     light_wattage REAL,
+                    power_entity_ids_json TEXT,
+                    energy_entity_ids_json TEXT,
+                    tariff_entity_id TEXT,
+                    electricity_rate REAL,
+                    currency TEXT NOT NULL DEFAULT '$',
+                    cumulative_energy_kwh REAL NOT NULL DEFAULT 0.0,
+                    cumulative_energy_cost REAL NOT NULL DEFAULT 0.0,
+                    last_energy_sample_at TEXT,
+                    last_energy_readings_json TEXT,
                     temp_entity_id TEXT,
                     humidity_entity_id TEXT,
                     co2_entity_id TEXT,
@@ -578,6 +610,37 @@ class IGroDatabase:
                 CREATE INDEX IF NOT EXISTS idx_dosing_channels_res ON dosing_channels(reservoir_id, mix_order ASC);
                 CREATE INDEX IF NOT EXISTS idx_dosing_runs_res ON dosing_runs(reservoir_id, started_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_fert_events_plant ON fertigation_events(plant_id, logged_at DESC);
+
+                CREATE TABLE IF NOT EXISTS energy_snapshots (
+                    id TEXT PRIMARY KEY,
+                    environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+                    snapshot_date TEXT NOT NULL,
+                    kwh_total REAL NOT NULL DEFAULT 0.0,
+                    cost_total REAL NOT NULL DEFAULT 0.0,
+                    avg_power_w REAL,
+                    peak_power_w REAL,
+                    sample_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(environment_id, snapshot_date)
+                );
+
+                CREATE TABLE IF NOT EXISTS grow_expenses (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'nutrients',
+                    amount REAL NOT NULL DEFAULT 0.0,
+                    currency TEXT NOT NULL DEFAULT '$',
+                    grow_cycle_id TEXT REFERENCES grow_cycles(id) ON DELETE SET NULL,
+                    environment_id TEXT REFERENCES environments(id) ON DELETE SET NULL,
+                    plant_id TEXT REFERENCES plants(id) ON DELETE SET NULL,
+                    incurred_at TEXT NOT NULL,
+                    notes TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_energy_snaps_env_date ON energy_snapshots(environment_id, snapshot_date DESC);
+                CREATE INDEX IF NOT EXISTS idx_grow_expenses_date ON grow_expenses(incurred_at DESC);
                 """
             )
             # Safe additive migrations for pre-v6 databases
@@ -621,6 +684,42 @@ class IGroDatabase:
             if "light_high_temp_cutoff_c" not in env_cols:
                 conn.execute(
                     "ALTER TABLE environments ADD COLUMN light_high_temp_cutoff_c REAL"
+                )
+            if "power_entity_ids_json" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN power_entity_ids_json TEXT"
+                )
+            if "energy_entity_ids_json" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN energy_entity_ids_json TEXT"
+                )
+            if "tariff_entity_id" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN tariff_entity_id TEXT"
+                )
+            if "electricity_rate" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN electricity_rate REAL"
+                )
+            if "currency" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN currency TEXT NOT NULL DEFAULT '$'"
+                )
+            if "cumulative_energy_kwh" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN cumulative_energy_kwh REAL NOT NULL DEFAULT 0.0"
+                )
+            if "cumulative_energy_cost" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN cumulative_energy_cost REAL NOT NULL DEFAULT 0.0"
+                )
+            if "last_energy_sample_at" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN last_energy_sample_at TEXT"
+                )
+            if "last_energy_readings_json" not in env_cols:
+                conn.execute(
+                    "ALTER TABLE environments ADD COLUMN last_energy_readings_json TEXT"
                 )
             plant_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(plants)").fetchall()
@@ -679,9 +778,21 @@ class IGroDatabase:
     def _get_snapshot_sync(self) -> dict[str, Any]:
         with self._connect() as conn:
             environments = [
-                dict(r)
+                _deserialize_environment(r)
                 for r in conn.execute(
                     "SELECT * FROM environments ORDER BY created_at ASC"
+                ).fetchall()
+            ]
+            energy_snapshots = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM energy_snapshots ORDER BY snapshot_date DESC"
+                ).fetchall()
+            ]
+            grow_expenses = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM grow_expenses ORDER BY incurred_at DESC, created_at DESC"
                 ).fetchall()
             ]
             plants = [
@@ -996,6 +1107,8 @@ class IGroDatabase:
                 "fertigation_events": fertigation_events,
                 "daily_fert_vol": daily_fert_vol,
                 "daily_channel_dose": daily_channel_dose,
+                "energy_snapshots": energy_snapshots,
+                "grow_expenses": grow_expenses,
                 "totals": {
                     "logs": total_logs,
                     "photos": total_photos,
@@ -1038,6 +1151,17 @@ class IGroDatabase:
             light_off_time = "00:00"
 
         cutoff_raw = data.get("light_high_temp_cutoff_c")
+        rate_raw = data.get("electricity_rate")
+        power_ids = [
+            str(x).strip()
+            for x in (data.get("power_entity_ids") or [])
+            if str(x).strip()
+        ]
+        energy_ids = [
+            str(x).strip()
+            for x in (data.get("energy_entity_ids") or [])
+            if str(x).strip()
+        ]
         record = {
             "id": env_id,
             "name": (data.get("name") or "Grow Tent").strip(),
@@ -1054,6 +1178,17 @@ class IGroDatabase:
                 float(cutoff_raw) if cutoff_raw not in (None, "") else None
             ),
             "light_wattage": data.get("light_wattage"),
+            "power_entity_ids_json": json.dumps(power_ids) if power_ids else None,
+            "energy_entity_ids_json": json.dumps(energy_ids) if energy_ids else None,
+            "tariff_entity_id": data.get("tariff_entity_id") or None,
+            "electricity_rate": (
+                float(rate_raw) if rate_raw not in (None, "") else None
+            ),
+            "currency": (data.get("currency") or "$").strip() or "$",
+            "cumulative_energy_kwh": 0.0,
+            "cumulative_energy_cost": 0.0,
+            "last_energy_sample_at": None,
+            "last_energy_readings_json": None,
             "temp_entity_id": data.get("temp_entity_id") or None,
             "humidity_entity_id": data.get("humidity_entity_id") or None,
             "co2_entity_id": data.get("co2_entity_id") or None,
@@ -1083,7 +1218,10 @@ class IGroDatabase:
                 f"INSERT INTO environments ({cols}) VALUES ({placeholders})",
                 list(record.values()),
             )
-        return record
+            row = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+        return _deserialize_environment(row) or record
 
     async def async_update_environment(
         self, env_id: str, data: dict[str, Any]
@@ -1107,6 +1245,9 @@ class IGroDatabase:
             "light_override_until",
             "light_high_temp_cutoff_c",
             "light_wattage",
+            "tariff_entity_id",
+            "electricity_rate",
+            "currency",
             "temp_entity_id",
             "humidity_entity_id",
             "co2_entity_id",
@@ -1129,7 +1270,7 @@ class IGroDatabase:
             ).fetchone()
             if not existing_row:
                 return None
-            existing = dict(existing_row)
+            existing = _deserialize_environment(existing_row) or {}
 
             updates = {k: v for k, v in data.items() if k in allowed}
             if "name" in updates and not updates["name"]:
@@ -1145,6 +1286,32 @@ class IGroDatabase:
                 val = updates["light_high_temp_cutoff_c"]
                 updates["light_high_temp_cutoff_c"] = (
                     float(val) if val not in (None, "") else None
+                )
+            if "electricity_rate" in updates:
+                val = updates["electricity_rate"]
+                updates["electricity_rate"] = (
+                    float(val) if val not in (None, "") else None
+                )
+            if "currency" in updates:
+                cur = (updates["currency"] or "").strip()
+                updates["currency"] = cur or "$"
+            if "power_entity_ids" in data:
+                p_ids = [
+                    str(x).strip()
+                    for x in (data.get("power_entity_ids") or [])
+                    if str(x).strip()
+                ]
+                updates["power_entity_ids_json"] = (
+                    json.dumps(p_ids) if p_ids else None
+                )
+            if "energy_entity_ids" in data:
+                e_ids = [
+                    str(x).strip()
+                    for x in (data.get("energy_entity_ids") or [])
+                    if str(x).strip()
+                ]
+                updates["energy_entity_ids_json"] = (
+                    json.dumps(e_ids) if e_ids else None
                 )
             if "light_override_mode" in updates:
                 mode_val = updates["light_override_mode"]
@@ -1212,7 +1379,7 @@ class IGroDatabase:
             row = conn.execute(
                 "SELECT * FROM environments WHERE id = ?", (env_id,)
             ).fetchone()
-            return _row_to_dict(row)
+            return _deserialize_environment(row)
 
     async def async_set_light_schedule(
         self, env_id: str, data: dict[str, Any]
@@ -1269,7 +1436,7 @@ class IGroDatabase:
             row = conn.execute(
                 "SELECT * FROM environments WHERE id = ?", (env_id,)
             ).fetchone()
-            return _row_to_dict(row)
+            return _deserialize_environment(row)
 
     async def async_delete_environment(self, env_id: str) -> bool:
         """Delete an environment (plants keep existing with environment_id=NULL)."""
@@ -4535,3 +4702,287 @@ class IGroDatabase:
                 "logs": [_deserialize_log(r) for r in log_rows],
                 "stage_history": [dict(r) for r in stage_rows],
             }
+
+    # ------------------------------------------------------------------
+    # Energy Tracking & Grow Expenses (Issue #12)
+    # ------------------------------------------------------------------
+    async def async_record_energy_step(
+        self,
+        env_id: str,
+        *,
+        delta_kwh: float,
+        delta_cost: float,
+        power_w: float | None,
+        sample_at_iso: str,
+        snapshot_date: str,
+        updated_readings: dict[str, float] | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist incremental kWh & cost into environment totals & daily snapshot."""
+        return await self._run(
+            self._record_energy_step_sync,
+            env_id,
+            delta_kwh,
+            delta_cost,
+            power_w,
+            sample_at_iso,
+            snapshot_date,
+            updated_readings,
+        )
+
+    def _record_energy_step_sync(
+        self,
+        env_id: str,
+        delta_kwh: float,
+        delta_cost: float,
+        power_w: float | None,
+        sample_at_iso: str,
+        snapshot_date: str,
+        updated_readings: dict[str, float] | None,
+    ) -> dict[str, Any] | None:
+        d_kwh = max(0.0, float(delta_kwh or 0.0))
+        d_cost = max(0.0, float(delta_cost or 0.0))
+        now = utc_now_iso()
+        with self._connect() as conn:
+            env_row = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            if not env_row:
+                return None
+
+            new_cum_kwh = round(
+                float(env_row["cumulative_energy_kwh"] or 0.0) + d_kwh, 6
+            )
+            new_cum_cost = round(
+                float(env_row["cumulative_energy_cost"] or 0.0) + d_cost, 6
+            )
+            readings_json = (
+                json.dumps(updated_readings)
+                if updated_readings is not None
+                else env_row["last_energy_readings_json"]
+            )
+            conn.execute(
+                """
+                UPDATE environments
+                SET cumulative_energy_kwh = ?,
+                    cumulative_energy_cost = ?,
+                    last_energy_sample_at = ?,
+                    last_energy_readings_json = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_cum_kwh,
+                    new_cum_cost,
+                    sample_at_iso,
+                    readings_json,
+                    now,
+                    env_id,
+                ),
+            )
+
+            snap = conn.execute(
+                """
+                SELECT * FROM energy_snapshots
+                WHERE environment_id = ? AND snapshot_date = ?
+                """,
+                (env_id, snapshot_date),
+            ).fetchone()
+
+            if snap:
+                new_kwh = round(float(snap["kwh_total"] or 0.0) + d_kwh, 6)
+                new_cost = round(float(snap["cost_total"] or 0.0) + d_cost, 6)
+                old_cnt = int(snap["sample_count"] or 0)
+                old_avg = snap["avg_power_w"]
+                old_peak = snap["peak_power_w"]
+                if power_w is not None:
+                    new_cnt = old_cnt + 1
+                    new_avg = round(
+                        (
+                            ((float(old_avg) * old_cnt) if old_avg is not None else 0.0)
+                            + float(power_w)
+                        )
+                        / new_cnt,
+                        1,
+                    )
+                    new_peak = round(
+                        max(float(old_peak or 0.0), float(power_w)), 1
+                    )
+                else:
+                    new_cnt = old_cnt
+                    new_avg = old_avg
+                    new_peak = old_peak
+                conn.execute(
+                    """
+                    UPDATE energy_snapshots
+                    SET kwh_total = ?, cost_total = ?, avg_power_w = ?,
+                        peak_power_w = ?, sample_count = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_kwh,
+                        new_cost,
+                        new_avg,
+                        new_peak,
+                        new_cnt,
+                        now,
+                        snap["id"],
+                    ),
+                )
+            elif d_kwh > 0 or d_cost > 0 or power_w is not None:
+                conn.execute(
+                    """
+                    INSERT INTO energy_snapshots (
+                        id, environment_id, snapshot_date, kwh_total, cost_total,
+                        avg_power_w, peak_power_w, sample_count, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uuid.uuid4().hex[:12],
+                        env_id,
+                        snapshot_date,
+                        round(d_kwh, 6),
+                        round(d_cost, 6),
+                        round(float(power_w), 1) if power_w is not None else None,
+                        round(float(power_w), 1) if power_w is not None else None,
+                        1 if power_w is not None else 0,
+                        now,
+                    ),
+                )
+
+            updated = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            return _deserialize_environment(updated)
+
+    async def async_reset_environment_energy(self, env_id: str) -> dict[str, Any] | None:
+        """Reset an environment's cumulative energy/cost counters and snapshots."""
+        return await self._run(self._reset_environment_energy_sync, env_id)
+
+    def _reset_environment_energy_sync(self, env_id: str) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """
+                UPDATE environments
+                SET cumulative_energy_kwh = 0.0,
+                    cumulative_energy_cost = 0.0,
+                    last_energy_sample_at = NULL,
+                    last_energy_readings_json = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (now, env_id),
+            )
+            conn.execute(
+                "DELETE FROM energy_snapshots WHERE environment_id = ?", (env_id,)
+            )
+            updated = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            return _deserialize_environment(updated)
+
+    async def async_list_expenses(self) -> list[dict[str, Any]]:
+        """List all logged grow expenses / consumables."""
+        return await self._run(self._list_expenses_sync)
+
+    def _list_expenses_sync(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM grow_expenses ORDER BY incurred_at DESC, created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    async def async_create_expense(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Log a consumable or grow expense (seeds, substrate, nutrients, etc.)."""
+        return await self._run(self._create_expense_sync, data)
+
+    def _create_expense_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        exp_id = data.get("id") or uuid.uuid4().hex[:12]
+        now = utc_now_iso()
+        record = {
+            "id": exp_id,
+            "title": (data.get("title") or "Grow Expense").strip(),
+            "category": (data.get("category") or "nutrients").strip(),
+            "amount": max(0.0, round(float(data.get("amount") or 0.0), 2)),
+            "currency": (data.get("currency") or "$").strip() or "$",
+            "grow_cycle_id": data.get("grow_cycle_id") or None,
+            "environment_id": data.get("environment_id") or None,
+            "plant_id": data.get("plant_id") or None,
+            "incurred_at": data.get("incurred_at") or now[:10],
+            "notes": data.get("notes") or None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        cols = ", ".join(record.keys())
+        ph = ", ".join(["?"] * len(record))
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO grow_expenses ({cols}) VALUES ({ph})",
+                list(record.values()),
+            )
+            row = conn.execute(
+                "SELECT * FROM grow_expenses WHERE id = ?", (exp_id,)
+            ).fetchone()
+            return dict(row)
+
+    async def async_update_expense(
+        self, expense_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update a logged grow expense."""
+        return await self._run(self._update_expense_sync, expense_id, data)
+
+    def _update_expense_sync(
+        self, expense_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "title",
+            "category",
+            "amount",
+            "currency",
+            "grow_cycle_id",
+            "environment_id",
+            "plant_id",
+            "incurred_at",
+            "notes",
+        }
+        updates: dict[str, Any] = {k: v for k, v in data.items() if k in allowed}
+        if "title" in updates and not updates["title"]:
+            updates.pop("title")
+        if "amount" in updates:
+            updates["amount"] = max(
+                0.0, round(float(updates["amount"] or 0.0), 2)
+            )
+        for nullable in ("grow_cycle_id", "environment_id", "plant_id"):
+            if nullable in updates and updates[nullable] == "":
+                updates[nullable] = None
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM grow_expenses WHERE id = ?", (expense_id,)
+            ).fetchone()
+            if not existing:
+                return None
+            if updates:
+                updates["updated_at"] = utc_now_iso()
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE grow_expenses SET {set_clause} WHERE id = ?",
+                    [*updates.values(), expense_id],
+                )
+            row = conn.execute(
+                "SELECT * FROM grow_expenses WHERE id = ?", (expense_id,)
+            ).fetchone()
+            return dict(row)
+
+    async def async_delete_expense(self, expense_id: str) -> bool:
+        """Delete a grow expense."""
+        return await self._run(self._delete_expense_sync, expense_id)
+
+    def _delete_expense_sync(self, expense_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM grow_expenses WHERE id = ?", (expense_id,))
+            return cur.rowcount > 0

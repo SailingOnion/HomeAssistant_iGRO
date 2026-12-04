@@ -5,6 +5,7 @@
 
 import {
   DOSING_ROLE_META,
+  EXPENSE_CATEGORY_META,
   FERTIGATION_MODE_META,
   IGroApi,
   LOG_TYPE_META,
@@ -24,14 +25,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.1.0";
+} from "./api.js?v=1.2.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.1.0";
+} from "./charts.js?v=1.2.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -42,6 +43,7 @@ import {
   renderDosingChannelModal,
   renderEnvClimateHistoryModal,
   renderEnvironmentModal,
+  renderExpenseModal,
   renderFertigationModal,
   renderGrowCycleModal,
   renderHarvestModal,
@@ -65,8 +67,8 @@ import {
   renderStageHistoryModal,
   renderStageModal,
   renderTakeClonesModal,
-} from "./modals.js?v=1.1.0";
-import { PANEL_STYLES } from "./styles.js?v=1.1.0";
+} from "./modals.js?v=1.2.0";
+import { PANEL_STYLES } from "./styles.js?v=1.2.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -126,14 +128,18 @@ class IGroPanel extends HTMLElement {
       dosing_runs: [],
       fertigation_schedules: [],
       fertigation_events: [],
+      energy_snapshots: [],
+      grow_expenses: [],
       summary: {},
-      meta: { temperature_unit: "°C" },
+      meta: { temperature_unit: "°C", currency: "USD" },
     };
     this._haEntities = {
       temperature: [],
       humidity: [],
       moisture: [],
       co2: [],
+      power: [],
+      energy: [],
       controls: [],
       cameras: [],
       sensors: [],
@@ -478,6 +484,8 @@ class IGroPanel extends HTMLElement {
         modalHtml = renderPopSeedModal(this._modal.data, this._state);
       } else if (this._modal.type === "take_clones") {
         modalHtml = renderTakeClonesModal(this._modal.data, this._state);
+      } else if (this._modal.type === "expense") {
+        modalHtml = renderExpenseModal(this._modal.data, this._state);
       } else if (this._modal.type === "confirm") {
         modalHtml = renderConfirmModal(this._modal.data);
       }
@@ -848,6 +856,18 @@ class IGroPanel extends HTMLElement {
                   <div class="stat-chip-label">Cure / Jar RH</div>
                   <div class="stat-chip-val">${h.cure_rh_pct !== null && h.cure_rh_pct !== undefined ? `${h.cure_rh_pct}%` : "—"}${h.curing_days !== null && h.curing_days !== undefined ? ` · D${h.curing_days}` : ""}</div>
                 </div>
+                ${
+                  h.energy_cost && (h.energy_cost.total_cost > 0 || h.energy_cost.allocated_kwh > 0)
+                    ? `<div class="stat-chip">
+                        <div class="stat-chip-label">Cost / Gram</div>
+                        <div class="stat-chip-val">${h.energy_cost.cost_per_gram !== null && h.energy_cost.cost_per_gram !== undefined ? `${escapeHtml(h.energy_cost.currency || "$")}${Number(h.energy_cost.cost_per_gram).toFixed(2)}/g` : "—"}</div>
+                      </div>
+                      <div class="stat-chip">
+                        <div class="stat-chip-label">g / kWh</div>
+                        <div class="stat-chip-val">${h.energy_cost.grams_per_kwh !== null && h.energy_cost.grams_per_kwh !== undefined ? h.energy_cost.grams_per_kwh : "—"}</div>
+                      </div>`
+                    : ""
+                }
               </div>
 
               ${
@@ -1064,6 +1084,27 @@ class IGroPanel extends HTMLElement {
                   <button class="btn btn-sm" id="btn-view-plant-lineage">🌳 View Lineage Tree</button>
                 </div>
               `
+              : ""
+          }
+          ${
+            plant.energy_cost && (plant.energy_cost.allocated_kwh > 0 || plant.energy_cost.total_cost > 0)
+              ? (() => {
+                  const ec = plant.energy_cost;
+                  const cur = escapeHtml(ec.currency || "$");
+                  return `
+                    <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(14,165,233,0.08);border:1px solid var(--igro-border);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+                        <strong>⚡ Energy &amp; Cost:</strong>
+                        <span>🔋 <strong>${ec.allocated_kwh} kWh</strong></span>
+                        <span>🔌 Elec: <strong>${cur}${Number(ec.electricity_cost || 0).toFixed(2)}</strong></span>
+                        ${ec.consumables_cost > 0 ? `<span>💵 Consumables: <strong>${cur}${Number(ec.consumables_cost).toFixed(2)}</strong></span>` : ""}
+                        <span>💰 Total: <strong>${cur}${Number(ec.total_cost || 0).toFixed(2)}</strong></span>
+                        ${ec.cost_per_gram !== null && ec.cost_per_gram !== undefined ? `<span class="badge badge-ok">${cur}${Number(ec.cost_per_gram).toFixed(2)}/g</span>` : ""}
+                        ${ec.grams_per_kwh !== null && ec.grams_per_kwh !== undefined ? `<span class="badge badge-info">${ec.grams_per_kwh} g/kWh</span>` : ""}
+                      </div>
+                    </div>
+                  `;
+                })()
               : ""
           }
           ${
@@ -1343,6 +1384,20 @@ class IGroPanel extends HTMLElement {
             ${env.camera_entity_id ? `<span class="badge badge-muted">🎥 Camera linked</span>` : ""}
             ${(env.reservoir_names || []).map((rn) => `<span class="badge badge-info">🛢 ${escapeHtml(rn)}</span>`).join("")}
           </div>
+          ${
+            (env.power_entity_ids || []).length ||
+            (env.energy_entity_ids || []).length ||
+            (env.cumulative_energy_kwh || 0) > 0
+              ? `<div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+                  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                    <span>⚡ <strong>${env.power_w !== null && env.power_w !== undefined ? `${env.power_w} W` : "— W"}</strong></span>
+                    <span>🔋 <strong>${env.cumulative_energy_kwh ?? 0} kWh</strong>${env.today_energy_kwh > 0 ? ` <span style="color:var(--igro-text-muted);">(${env.today_energy_kwh} today)</span>` : ""}</span>
+                    <span>💵 <strong>${escapeHtml(env.currency || "$")}${Number(env.cumulative_energy_cost || 0).toFixed(2)}</strong></span>
+                  </div>
+                  ${env.effective_tariff_rate !== null && env.effective_tariff_rate !== undefined ? `<span style="color:var(--igro-text-muted);font-size:11px;">@ ${escapeHtml(env.currency || "$")}${env.effective_tariff_rate}/kWh</span>` : ""}
+                </div>`
+              : ""
+          }
           ${
             (env.total_plant_count ?? 0) > 0
               ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--igro-border);display:flex;gap:8px;flex-wrap:wrap;">
@@ -2574,9 +2629,16 @@ class IGroPanel extends HTMLElement {
   _renderArchive() {
     const s = this._state.summary || {};
     const cycles = this._state.grow_cycles || [];
+    const expenses = this._state.grow_expenses || [];
     const f = this._filters;
     const totalDryG = s.total_dry_yield_g || 0;
     const totalDryOz = (totalDryG / 28.349523125).toFixed(2);
+    const defaultCur =
+      this._state.meta?.currency === "GBP"
+        ? "£"
+        : this._state.meta?.currency === "EUR"
+        ? "€"
+        : "$";
 
     let harvests = [...(this._state.harvests || [])];
     if (f.archiveCycle) {
@@ -2597,6 +2659,12 @@ class IGroPanel extends HTMLElement {
       harvests.sort((a, b) => (b.dry_weight_g || 0) - (a.dry_weight_g || 0));
     } else if (f.archiveSort === "rating") {
       harvests.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else if (f.archiveSort === "cost") {
+      harvests.sort(
+        (a, b) =>
+          (a.energy_cost?.cost_per_gram ?? 999999) -
+          (b.energy_cost?.cost_per_gram ?? 999999)
+      );
     }
 
     return `
@@ -2617,10 +2685,24 @@ class IGroPanel extends HTMLElement {
         </div>
         <div class="kpi-card">
           <div>
-            <div class="kpi-label">Avg Dry / Plant</div>
-            <div class="kpi-value">${s.avg_dry_yield_g !== null && s.avg_dry_yield_g !== undefined ? `${s.avg_dry_yield_g}g` : "—"}</div>
+            <div class="kpi-label">Total Energy</div>
+            <div class="kpi-value">${s.total_energy_kwh ?? 0} <span style="font-size:14px;color:var(--igro-text-muted);font-weight:500;">kWh</span></div>
           </div>
-          <span class="kpi-emoji">📈</span>
+          <span class="kpi-emoji">⚡</span>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Total Grow Cost</div>
+            <div class="kpi-value">${escapeHtml(defaultCur)}${Number(s.total_grow_cost || 0).toFixed(2)}</div>
+          </div>
+          <span class="kpi-emoji">💵</span>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">Avg Cost / Gram</div>
+            <div class="kpi-value">${s.avg_cost_per_gram !== null && s.avg_cost_per_gram !== undefined ? `${escapeHtml(defaultCur)}${Number(s.avg_cost_per_gram).toFixed(2)}` : "—"}</div>
+          </div>
+          <span class="kpi-emoji">🏷</span>
         </div>
         <div class="kpi-card">
           <div>
@@ -2638,8 +2720,9 @@ class IGroPanel extends HTMLElement {
       ${
         cycles.length
           ? `<div class="grid-cards" style="margin-bottom:22px;">${cycles
-              .map(
-                (c) => `
+              .map((c) => {
+                const ec = c.energy_cost || {};
+                return `
               <div class="card">
                 <div class="card-body">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -2661,19 +2744,20 @@ class IGroPanel extends HTMLElement {
                       <div class="stat-chip-val">${c.plant_count ?? 0}</div>
                     </div>
                     <div class="stat-chip">
-                      <div class="stat-chip-label">Harvested</div>
-                      <div class="stat-chip-val">${c.harvest_count ?? 0}</div>
-                    </div>
-                    <div class="stat-chip">
                       <div class="stat-chip-label">Dry Yield</div>
                       <div class="stat-chip-val">${c.total_dry_yield_g ?? 0}g</div>
                     </div>
+                    <div class="stat-chip">
+                      <div class="stat-chip-label">Cost / kWh</div>
+                      <div class="stat-chip-val" style="font-size:12px;">${ec.total_cost > 0 || ec.total_kwh > 0 ? `${escapeHtml(defaultCur)}${Number(ec.total_cost || 0).toFixed(2)} · ${ec.total_kwh || 0}kWh` : "—"}</div>
+                    </div>
                   </div>
+                  ${ec.cost_per_gram !== null && ec.cost_per_gram !== undefined ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-ok">🏷 ${escapeHtml(defaultCur)}${Number(ec.cost_per_gram).toFixed(2)}/g</span>${ec.grams_per_kwh !== null && ec.grams_per_kwh !== undefined ? `<span class="badge badge-info">⚡ ${ec.grams_per_kwh} g/kWh</span>` : ""}</div>` : ""}
                   ${c.notes ? `<p class="log-notes">${escapeHtml(c.notes)}</p>` : ""}
                 </div>
               </div>
-            `
-              )
+            `;
+              })
               .join("")}</div>`
           : `<div class="empty-state" style="padding:24px;margin-bottom:22px;">
               <p style="margin:0;">Group plants into named runs (e.g., <em>Winter 2026 Run</em>) with <strong>+ New Grow Cycle</strong>.</p>
@@ -2681,7 +2765,51 @@ class IGroPanel extends HTMLElement {
       }
 
       <div class="section-header">
-        <h2 class="section-title">🏆 Harvest Archive & Strain Comparison (${harvests.length})</h2>
+        <h2 class="section-title">💵 Consumables &amp; Grow Expenses (${expenses.length})</h2>
+        <button class="btn btn-sm btn-primary" id="btn-add-expense">+ Log Expense</button>
+      </div>
+      ${
+        expenses.length
+          ? `<div class="timeline" style="margin-bottom:22px;">${expenses
+              .map((ex) => {
+                const cm = EXPENSE_CATEGORY_META[ex.category] || EXPENSE_CATEGORY_META.other;
+                const scope = [
+                  ex.grow_cycle_name ? `🗓 ${ex.grow_cycle_name}` : "",
+                  ex.environment_name ? `⛺ ${ex.environment_name}` : "",
+                  ex.plant_name ? `🪴 ${ex.plant_name}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return `
+                  <div class="log-item">
+                    <div class="log-icon" style="background:var(--igro-accent-soft);">${cm.icon}</div>
+                    <div class="log-body">
+                      <div class="log-header">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <span class="log-title">${escapeHtml(ex.title)}</span>
+                          <span class="badge ${cm.cls}">${escapeHtml(cm.label)}</span>
+                          <span class="badge badge-ok">${escapeHtml(ex.currency || defaultCur)}${Number(ex.amount || 0).toFixed(2)}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                          <span class="log-time">${formatDate(ex.incurred_at)}</span>
+                          <button class="btn btn-sm btn-icon" data-edit-expense="${escapeHtml(ex.id)}" title="Edit expense">✏️</button>
+                          <button class="btn btn-sm btn-icon btn-danger" data-delete-expense="${escapeHtml(ex.id)}" title="Delete expense">🗑</button>
+                        </div>
+                      </div>
+                      ${scope ? `<div style="font-size:12px;color:var(--igro-text-muted);margin-top:4px;">${escapeHtml(scope)}</div>` : ""}
+                      ${ex.notes ? `<p class="log-notes">${escapeHtml(ex.notes)}</p>` : ""}
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}</div>`
+          : `<div class="empty-state" style="padding:20px;margin-bottom:22px;">
+              <p style="margin:0;">Log seeds, substrate, nutrients, or equipment costs to automatically include them in per-plant and per-cycle <strong>Cost / Gram</strong>.</p>
+            </div>`
+      }
+
+      <div class="section-header">
+        <h2 class="section-title">🏆 Harvest Archive &amp; Strain Comparison (${harvests.length})</h2>
       </div>
       <div class="filter-bar">
         <input class="input" id="filter-archive-search" placeholder="Search strain, breeder, aroma, effects..." value="${escapeHtml(f.archiveSearch)}" style="min-width:230px;" />
@@ -2693,6 +2821,7 @@ class IGroPanel extends HTMLElement {
           <option value="newest" ${f.archiveSort === "newest" ? "selected" : ""}>Sort: Newest Harvest</option>
           <option value="yield" ${f.archiveSort === "yield" ? "selected" : ""}>Sort: Highest Dry Yield</option>
           <option value="rating" ${f.archiveSort === "rating" ? "selected" : ""}>Sort: Highest Rating</option>
+          <option value="cost" ${f.archiveSort === "cost" ? "selected" : ""}>Sort: Lowest Cost / g</option>
         </select>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer;">
           <input type="checkbox" id="filter-archive-keepers" ${f.archiveKeepersOnly ? "checked" : ""} />
@@ -2703,8 +2832,10 @@ class IGroPanel extends HTMLElement {
       ${
         harvests.length
           ? `<div class="grid-cards">${harvests
-              .map(
-                (h) => `
+              .map((h) => {
+                const ec = h.energy_cost || {};
+                const hCur = escapeHtml(ec.currency || defaultCur);
+                return `
               <div class="card">
                 <div class="plant-cover" style="height:130px;">
                   ${
@@ -2731,12 +2862,12 @@ class IGroPanel extends HTMLElement {
                       <div class="stat-chip-val" style="color:var(--igro-accent);">${h.dry_weight_g !== null && h.dry_weight_g !== undefined ? `${h.dry_weight_g}g` : "—"}</div>
                     </div>
                     <div class="stat-chip">
-                      <div class="stat-chip-label">Retention</div>
-                      <div class="stat-chip-val">${h.retention_pct !== null && h.retention_pct !== undefined ? `${h.retention_pct}%` : "—"}</div>
+                      <div class="stat-chip-label">Cost / g</div>
+                      <div class="stat-chip-val">${ec.cost_per_gram !== null && ec.cost_per_gram !== undefined ? `${hCur}${Number(ec.cost_per_gram).toFixed(2)}` : "—"}</div>
                     </div>
                     <div class="stat-chip">
-                      <div class="stat-chip-label">g / Watt</div>
-                      <div class="stat-chip-val">${h.grams_per_watt !== null && h.grams_per_watt !== undefined ? h.grams_per_watt : "—"}</div>
+                      <div class="stat-chip-label">${ec.grams_per_kwh !== null && ec.grams_per_kwh !== undefined ? "g / kWh" : "g / Watt"}</div>
+                      <div class="stat-chip-val">${ec.grams_per_kwh !== null && ec.grams_per_kwh !== undefined ? ec.grams_per_kwh : h.grams_per_watt !== null && h.grams_per_watt !== undefined ? h.grams_per_watt : "—"}</div>
                     </div>
                   </div>
                   ${
@@ -2756,8 +2887,8 @@ class IGroPanel extends HTMLElement {
                   </div>
                 </div>
               </div>
-            `
-              )
+            `;
+              })
               .join("")}</div>`
           : `<div class="empty-state">
               <div class="empty-state-emoji">🏆</div>
@@ -4042,6 +4173,39 @@ class IGroPanel extends HTMLElement {
       });
     });
 
+    // Grow Expenses / Consumables actions (Issue #12)
+    root.getElementById("btn-add-expense")?.addEventListener("click", () => {
+      this._modal = { type: "expense", data: null };
+      this._render();
+    });
+
+    root.querySelectorAll("[data-edit-expense]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const exp = (this._state.grow_expenses || []).find((x) => x.id === el.dataset.editExpense);
+        if (exp) {
+          this._modal = { type: "expense", data: exp };
+          this._render();
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-delete-expense]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const exp = (this._state.grow_expenses || []).find((x) => x.id === el.dataset.deleteExpense);
+        if (!exp) return;
+        this._openConfirm({
+          title: "🗑 Delete Expense",
+          message: `Delete "${exp.title}"?`,
+          confirmLabel: "Delete Expense",
+          onConfirm: async () => {
+            await this._api.deleteExpense(exp.id);
+            await this._refreshState();
+            this._showToast(`Deleted "${exp.title}"`);
+          },
+        });
+      });
+    });
+
     this._bindModalForms();
   }
 
@@ -4118,9 +4282,12 @@ class IGroPanel extends HTMLElement {
       const data = Object.fromEntries(fd.entries());
       data.light_schedule_enabled = fd.get("light_schedule_enabled") !== null;
       data.light_auto_stage_flip = fd.get("light_auto_stage_flip") !== null;
+      data.power_entity_ids = fd.getAll("power_entity_ids").filter(Boolean);
+      data.energy_entity_ids = fd.getAll("energy_entity_ids").filter(Boolean);
       const numFields = [
         "light_wattage",
         "light_high_temp_cutoff_c",
+        "electricity_rate",
         "leaf_temp_offset_c",
         "target_vpd_min",
         "target_vpd_max",
@@ -4143,6 +4310,47 @@ class IGroPanel extends HTMLElement {
         } else {
           await this._api.createEnvironment(data);
           this._showToast("Environment created!");
+        }
+        this._modal = null;
+        await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    root.querySelectorAll("[data-reset-env-energy]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const eid = btn.dataset.resetEnvEnergy;
+        this._openConfirm({
+          title: "↺ Reset Energy Counters",
+          message: "Reset this environment's cumulative kWh, electricity cost, and daily energy snapshots to 0?",
+          confirmLabel: "Reset Counters",
+          onConfirm: async () => {
+            await this._api.resetEnvironmentEnergy(eid);
+            this._modal = null;
+            await this._refreshState();
+            this._showToast("Energy counters reset to 0");
+          },
+        });
+      });
+    });
+
+    // Grow Expense form submit (Issue #12)
+    root.getElementById("expense-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      data.amount = parseFloat(data.amount || "0") || 0;
+      for (const k of Object.keys(data)) {
+        if (data[k] === "") data[k] = null;
+      }
+      try {
+        if (this._modal.data?.id) {
+          await this._api.updateExpense(this._modal.data.id, data);
+          this._showToast("Expense updated!");
+        } else {
+          await this._api.createExpense(data);
+          this._showToast("Expense logged!");
         }
         this._modal = null;
         await this._refreshState();

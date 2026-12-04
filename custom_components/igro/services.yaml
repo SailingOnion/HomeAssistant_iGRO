@@ -564,3 +564,63 @@ override_light:
       default: false
       selector:
         boolean:
+
+log_expense:
+  name: Log grow expense / consumable
+  description: Record a seeds, substrate, nutrients, or equipment expense to include in cost-per-gram calculations.
+  fields:
+    title:
+      name: Title
+      required: true
+      example: "Athena Pro Line 2lb Kit"
+      selector:
+        text:
+    amount:
+      name: Amount
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+    category:
+      name: Category
+      default: nutrients
+      selector:
+        select:
+          options:
+            - seeds
+            - substrate
+            - nutrients
+            - equipment
+            - electricity
+            - other
+    currency:
+      name: Currency symbol
+      example: "$"
+      selector:
+        text:
+    grow_cycle:
+      name: Grow cycle
+      description: Optional grow cycle ID or exact name.
+      selector:
+        text:
+    environment:
+      name: Environment
+      description: Optional environment ID or exact name.
+      selector:
+        text:
+    plant:
+      name: Plant
+      description: Optional plant ID or exact name.
+      selector:
+        text:
+    incurred_at:
+      name: Date (YYYY-MM-DD)
+      selector:
+        text:
+    notes:
+      name: Notes
+      selector:
+        text:
+          multiline: true

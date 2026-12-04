@@ -1018,3 +1018,278 @@ def evaluate_light_schedule(
         "minutes_to_transition": minutes_to_transition,
         "in_flowering_dark_period": in_flowering_dark_period,
     }
+
+
+def to_watts(value: float, unit: str | None) -> float:
+    """Convert a power reading (W, kW, mW) to Watts."""
+    u = (unit or "").strip().lower()
+    if u == "kw":
+        return value * 1000.0
+    if u == "mw":
+        return value / 1000.0
+    return value
+
+
+def to_kwh(value: float, unit: str | None) -> float:
+    """Convert an energy reading (kWh, Wh, MWh) to kWh."""
+    u = (unit or "").strip().lower()
+    if u == "wh":
+        return value / 1000.0
+    if u == "mwh":
+        return value * 1000.0
+    return value
+
+
+def normalize_tariff_rate(value: float, unit: str | None) -> float:
+    """Normalize electricity tariff rate to main currency/kWh (handles p/kWh, c/kWh)."""
+    u = (unit or "").strip().lower()
+    if u.startswith(("p/", "c/", "¢/", "pence", "cent")):
+        return value / 100.0
+    return value
+
+
+def compute_energy_step_delta(
+    *,
+    energy_readings_kwh: dict[str, float],
+    prev_energy_readings_kwh: dict[str, float],
+    power_w: float | None,
+    last_sample_at: str | None,
+    now_utc: datetime,
+    tariff_rate: float | None,
+) -> dict[str, Any]:
+    """Compute incremental kWh & cost since last sample.
+
+    Uses cumulative kWh sensor deltas when energy sensors are bound (safely
+    handling smart-plug counter resets), falling back to Riemann integration
+    of live wattage (W) when only power sensors are bound.
+    """
+    delta_kwh = 0.0
+    updated_readings = dict(prev_energy_readings_kwh)
+
+    if energy_readings_kwh:
+        for eid, cur_kwh in energy_readings_kwh.items():
+            if cur_kwh < 0:
+                continue
+            prev_kwh = prev_energy_readings_kwh.get(eid)
+            if prev_kwh is not None:
+                if cur_kwh >= prev_kwh:
+                    step = cur_kwh - prev_kwh
+                    # Guard against bogus sensor jumps (> 250 kWh in one tick)
+                    if step <= 250.0:
+                        delta_kwh += step
+                elif cur_kwh <= 5.0:
+                    # Smart plug counter reset to 0 and accumulated small amount
+                    delta_kwh += cur_kwh
+            updated_readings[eid] = round(cur_kwh, 6)
+    elif power_w is not None and power_w > 0 and last_sample_at:
+        prev_dt = parse_iso_datetime(last_sample_at)
+        if prev_dt is not None:
+            dt_sec = (now_utc - prev_dt).total_seconds()
+            if 0 < dt_sec <= 3600.0:
+                delta_kwh = (power_w * (dt_sec / 3600.0)) / 1000.0
+
+    delta_kwh = max(0.0, delta_kwh)
+    rate = float(tariff_rate) if tariff_rate is not None and tariff_rate >= 0 else 0.0
+    delta_cost = delta_kwh * rate
+    return {
+        "delta_kwh": round(delta_kwh, 6),
+        "delta_cost": round(delta_cost, 6),
+        "updated_readings": updated_readings,
+    }
+
+
+def allocate_energy_and_costs(
+    environments: dict[str, dict[str, Any]],
+    plants: dict[str, dict[str, Any]],
+    energy_snapshots: list[dict[str, Any]],
+    expenses: list[dict[str, Any]],
+    today_iso: str | None = None,
+) -> dict[str, Any]:
+    """Allocate daily environment energy & consumables across plants and grow cycles.
+
+    Returns per-plant, per-cycle, and global energy/cost-per-gram breakdowns.
+    """
+    today_str = (today_iso or datetime.now(UTC).date().isoformat())[:10]
+
+    plant_kwh: dict[str, float] = {pid: 0.0 for pid in plants}
+    plant_elec_cost: dict[str, float] = {pid: 0.0 for pid in plants}
+    plant_cons_cost: dict[str, float] = {pid: 0.0 for pid in plants}
+
+    # Build plant active date spans & groupings
+    plants_by_env: dict[str, list[dict[str, Any]]] = {}
+    plants_by_cycle: dict[str, list[str]] = {}
+    plant_spans: dict[str, tuple[str, str]] = {}
+
+    for pid, p in plants.items():
+        eid = p.get("environment_id")
+        if eid:
+            plants_by_env.setdefault(eid, []).append(p)
+        cid = p.get("grow_cycle_id")
+        if cid:
+            plants_by_cycle.setdefault(cid, []).append(pid)
+
+        start_d = (p.get("started_at") or today_str)[:10]
+        harvest = p.get("harvest") or {}
+        if harvest.get("harvested_at"):
+            end_d = str(harvest["harvested_at"])[:10]
+        elif p.get("stage") in ("harvested", "archived"):
+            end_d = (p.get("stage_started_at") or today_str)[:10]
+        else:
+            end_d = today_str
+        if end_d < start_d:
+            end_d = start_d
+        plant_spans[pid] = (start_d, end_d)
+
+    # 1. Allocate each daily energy snapshot across plants active in that tent on that day
+    for snap in energy_snapshots:
+        eid = snap.get("environment_id")
+        sdate = str(snap.get("snapshot_date") or "")[:10]
+        kwh = float(snap.get("kwh_total") or 0.0)
+        cost = float(snap.get("cost_total") or 0.0)
+        if not eid or (kwh <= 0 and cost <= 0):
+            continue
+        env_plants = plants_by_env.get(eid, [])
+        active_on_day = [
+            p["id"]
+            for p in env_plants
+            if plant_spans[p["id"]][0] <= sdate <= plant_spans[p["id"]][1]
+        ]
+        if not active_on_day:
+            # Fallback to all plants currently in the tent if dates predate snapshot
+            active_on_day = [p["id"] for p in env_plants]
+        if active_on_day:
+            share = 1.0 / len(active_on_day)
+            for pid in active_on_day:
+                plant_kwh[pid] += kwh * share
+                plant_elec_cost[pid] += cost * share
+
+    # 2. Allocate consumables/manual expenses (direct plant > cycle > environment)
+    cycle_direct_expenses: dict[str, float] = {}
+    total_consumables_cost = 0.0
+    for exp in expenses:
+        amt = float(exp.get("amount") or 0.0)
+        if amt <= 0:
+            continue
+        total_consumables_cost += amt
+        pid = exp.get("plant_id")
+        cid = exp.get("grow_cycle_id")
+        eid = exp.get("environment_id")
+        if cid:
+            cycle_direct_expenses[cid] = cycle_direct_expenses.get(cid, 0.0) + amt
+
+        if pid and pid in plant_cons_cost:
+            plant_cons_cost[pid] += amt
+        elif cid and plants_by_cycle.get(cid):
+            targets = plants_by_cycle[cid]
+            per = amt / len(targets)
+            for tpid in targets:
+                plant_cons_cost[tpid] += per
+        elif eid and plants_by_env.get(eid):
+            targets = [p["id"] for p in plants_by_env[eid]]
+            per = amt / len(targets)
+            for tpid in targets:
+                plant_cons_cost[tpid] += per
+
+    # 3. Assemble per-plant metrics
+    per_plant: dict[str, dict[str, Any]] = {}
+    harvested_cost_per_g_vals: list[float] = []
+    for pid, p in plants.items():
+        env = environments.get(p.get("environment_id") or "")
+        currency = (env.get("currency") if env else None) or "$"
+        kwh = round(plant_kwh.get(pid, 0.0), 3)
+        elec = round(plant_elec_cost.get(pid, 0.0), 2)
+        cons = round(plant_cons_cost.get(pid, 0.0), 2)
+        total = round(elec + cons, 2)
+
+        harvest = p.get("harvest") or {}
+        dry_g = harvest.get("dry_weight_g")
+        cost_per_g: float | None = None
+        elec_cost_per_g: float | None = None
+        grams_per_kwh: float | None = None
+        if dry_g is not None and float(dry_g) > 0:
+            dry_f = float(dry_g)
+            if total > 0:
+                cost_per_g = round(total / dry_f, 2)
+                harvested_cost_per_g_vals.append(cost_per_g)
+            if elec > 0:
+                elec_cost_per_g = round(elec / dry_f, 2)
+            if kwh > 0:
+                grams_per_kwh = round(dry_f / kwh, 2)
+
+        per_plant[pid] = {
+            "currency": currency,
+            "allocated_kwh": kwh,
+            "electricity_cost": elec,
+            "consumables_cost": cons,
+            "total_cost": total,
+            "cost_per_gram": cost_per_g,
+            "electricity_cost_per_gram": elec_cost_per_g,
+            "grams_per_kwh": grams_per_kwh,
+        }
+
+    # 4. Assemble per-cycle metrics
+    per_cycle: dict[str, dict[str, Any]] = {}
+    all_cycle_ids = set(plants_by_cycle.keys()) | set(cycle_direct_expenses.keys())
+    for cid in all_cycle_ids:
+        pids = plants_by_cycle.get(cid, [])
+        c_kwh = round(sum(per_plant[p]["allocated_kwh"] for p in pids), 3)
+        c_elec = round(sum(per_plant[p]["electricity_cost"] for p in pids), 2)
+        c_cons = round(
+            max(
+                cycle_direct_expenses.get(cid, 0.0),
+                sum(per_plant[p]["consumables_cost"] for p in pids),
+            ),
+            2,
+        )
+        c_total = round(c_elec + c_cons, 2)
+        c_dry = sum(
+            float((plants[p].get("harvest") or {}).get("dry_weight_g") or 0.0)
+            for p in pids
+        )
+        per_cycle[cid] = {
+            "total_kwh": c_kwh,
+            "electricity_cost": c_elec,
+            "consumables_cost": c_cons,
+            "total_cost": c_total,
+            "cost_per_gram": (
+                round(c_total / c_dry, 2) if c_dry > 0 and c_total > 0 else None
+            ),
+            "grams_per_kwh": (
+                round(c_dry / c_kwh, 2) if c_dry > 0 and c_kwh > 0 else None
+            ),
+        }
+
+    total_power_w = round(
+        sum(float(e.get("power_w") or 0.0) for e in environments.values()), 1
+    )
+    total_energy_kwh = round(
+        sum(float(e.get("cumulative_energy_kwh") or 0.0) for e in environments.values()),
+        3,
+    )
+    total_elec_cost = round(
+        sum(
+            float(e.get("cumulative_energy_cost") or 0.0)
+            for e in environments.values()
+        ),
+        2,
+    )
+    total_cons_cost = round(total_consumables_cost, 2)
+    total_grow_cost = round(total_elec_cost + total_cons_cost, 2)
+    avg_cpg = (
+        round(sum(harvested_cost_per_g_vals) / len(harvested_cost_per_g_vals), 2)
+        if harvested_cost_per_g_vals
+        else None
+    )
+
+    return {
+        "per_plant": per_plant,
+        "per_cycle": per_cycle,
+        "summary": {
+            "total_power_w": total_power_w,
+            "total_energy_kwh": total_energy_kwh,
+            "total_electricity_cost": total_elec_cost,
+            "total_consumables_cost": total_cons_cost,
+            "total_grow_cost": total_grow_cost,
+            "avg_cost_per_gram": avg_cpg,
+        },
+    }
