@@ -84,6 +84,17 @@ STAGE_VPD_TARGETS: dict[str, tuple[float, float]] = {
     STAGE_CURING: (0.6, 0.9),
 }
 
+# Recommended Daily Light Integral (DLI) targets in mol/m²/day per stage
+DEFAULT_LUX_TO_PPFD_FACTOR = 0.015
+STAGE_DLI_TARGETS: dict[str, tuple[float, float]] = {
+    STAGE_GERMINATION: (8.0, 14.0),
+    STAGE_SEEDLING: (12.0, 18.0),
+    STAGE_VEGETATIVE: (25.0, 40.0),
+    STAGE_FLOWERING: (40.0, 55.0),
+    STAGE_DRYING: (0.0, 0.0),
+    STAGE_CURING: (0.0, 0.0),
+}
+
 # Plant types & grow mediums
 PLANT_TYPES: list[str] = [
     "photoperiod",

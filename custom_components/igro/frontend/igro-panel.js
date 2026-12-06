@@ -26,14 +26,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.3.0";
+} from "./api.js?v=1.4.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.3.0";
+} from "./charts.js?v=1.4.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -69,8 +69,8 @@ import {
   renderStageHistoryModal,
   renderStageModal,
   renderTakeClonesModal,
-} from "./modals.js?v=1.3.0";
-import { PANEL_STYLES } from "./styles.js?v=1.3.0";
+} from "./modals.js?v=1.4.0";
+import { PANEL_STYLES } from "./styles.js?v=1.4.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -131,6 +131,7 @@ class IGroPanel extends HTMLElement {
       fertigation_schedules: [],
       fertigation_events: [],
       energy_snapshots: [],
+      dli_snapshots: [],
       grow_expenses: [],
       summary: {},
       meta: { temperature_unit: "°C", currency: "USD" },
@@ -142,6 +143,7 @@ class IGroPanel extends HTMLElement {
       co2: [],
       power: [],
       energy: [],
+      illuminance: [],
       controls: [],
       cameras: [],
       sensors: [],
@@ -1434,6 +1436,39 @@ class IGroPanel extends HTMLElement {
               </div>
             `;
           })()}
+          ${
+            env.light_sensor_entity_id || (env.dli_today_mol || 0) > 0
+              ? (() => {
+                  const dli = Number(env.dli_today_mol || 0);
+                  const dMax = env.effective_dli_max || 45;
+                  const pct = dMax > 0 ? Math.min(100, Math.round((dli / dMax) * 100)) : 0;
+                  const dStatus = env.dli_status || "unknown";
+                  const statusCls =
+                    dStatus === "optimal"
+                      ? "badge-ok"
+                      : dStatus === "high"
+                      ? "badge-danger"
+                      : dStatus === "low"
+                      ? "badge-warn"
+                      : "badge-muted";
+                  const fillCls = dStatus === "high" ? "empty" : dStatus === "low" ? "low" : "";
+                  return `
+                    <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+                        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                          <span>☀️ <strong>${env.ppfd !== null && env.ppfd !== undefined ? `${env.ppfd} µmol/m²/s` : "— PPFD"}</strong></span>
+                          <span>📊 DLI: <strong>${dli.toFixed(1)}</strong> / ${env.effective_dli_min ?? "—"}–${env.effective_dli_max ?? "—"} mol</span>
+                          ${env.projected_dli_mol !== null && env.projected_dli_mol !== undefined ? `<span style="color:var(--igro-text-muted);">(proj ${env.projected_dli_mol})</span>` : ""}
+                          ${env.light_power_w !== null && env.light_power_w !== undefined ? `<span style="color:var(--igro-text-muted);">💡 ${env.light_power_w} W</span>` : ""}
+                        </div>
+                        <span class="badge ${statusCls}">DLI ${escapeHtml(dStatus)}</span>
+                      </div>
+                      <div class="stock-bar"><div class="stock-fill ${fillCls}" style="width:${pct}%;"></div></div>
+                    </div>
+                  `;
+                })()
+              : ""
+          }
           ${
             (env.total_plant_count ?? 0) > 0
               ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--igro-border);display:flex;gap:8px;flex-wrap:wrap;">
@@ -4340,6 +4375,14 @@ class IGroPanel extends HTMLElement {
       });
     });
 
+    // Quick Lux -> PPFD conversion factor preset chips
+    root.querySelectorAll("[data-lux-factor]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inp = root.querySelector("#env-form [name='lux_to_ppfd_factor']");
+        if (inp) inp.value = btn.dataset.luxFactor;
+      });
+    });
+
     // Environment form submit
     root.getElementById("env-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -4352,6 +4395,9 @@ class IGroPanel extends HTMLElement {
       const numFields = [
         "light_wattage",
         "light_high_temp_cutoff_c",
+        "lux_to_ppfd_factor",
+        "target_dli_min",
+        "target_dli_max",
         "electricity_rate",
         "leaf_temp_offset_c",
         "target_vpd_min",

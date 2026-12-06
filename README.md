@@ -4,7 +4,7 @@
 
 ---
 
-## ✨ Features (`v1.3.0`)
+## ✨ Features (`v1.4.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -47,6 +47,11 @@
 - **Startup & Power-Loss Reconciliation**: Checks every 30 seconds and on HA state changes so lights recover cleanly after power outages or Home Assistant restarts.
 - **Quick Light Timer & Manual Override Modal (`💡 Lights`)**: View live switch state and countdown to next on/off transition on Environment cards, pause the timer, or force lights ON/OFF temporarily (`30m`, `1h`, `2h`, `Until next transition`, or `Indefinite`) — with a **⚠️ Flowering Dark-Period Warning** during flower dark hours.
 - Optional **Stage-Aware Auto-Flip** (`18/6` Veg ↔ `12/12` Flower) and **High-Temp Safety Cutoff (°C)** with `2 °C` hysteresis.
+
+### ☀️ Lighting Intensity — PPFD / PAR & Daily Light Integral (DLI)
+- Bind a Home Assistant **PPFD / PAR (`µmol/m²/s`)** or **Lux / kLux (`lx`)** sensor per Environment with configurable **Lux → PPFD conversion factor** (quick presets for Full-Spectrum LED, Cool LED, HPS, and Sunlight) plus an optional dedicated Light Power (`W`) sensor.
+- **Real-Time Persisted DLI (`mol/m²/day`)**: Integrates PPFD into daily mol/m² persisted across Home Assistant restarts with automatic local-midnight rollover, projected full-day DLI, and stage-aware DLI target bands (`Seedling 12–18`, `Veg 25–40`, `Flower 40–55 mol/m²/d`) or custom overrides.
+- Native `sensor.<env>_ppfd`, `sensor.<env>_dli`, and `binary_sensor.<env>_dli_alert` entities + live PPFD/DLI progress bar on Environment cards.
 
 ### 🌡️ Closed-Loop Environment Climate Control & 🤖 ESPHome MIMO Sync
 - **Day / Night Target Profiles & Stage Climate Recipes**: Separate Lights-On (Day) and Lights-Off (Night) target profiles for Temperature, Humidity, Leaf VPD, and Light Intensity %, plus editable per-stage climate recipes (`Germination → Seedling → Veg → Flower → Drying → Curing`) that activate automatically on stage transitions.
@@ -147,8 +152,8 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 | **Global Hub** | `sensor` | Active Plants, Environments, Active Alerts, Total Dry Yield, Due Reminders |
 | **Global Hub** | `calendar` | Grow Schedule (active reminders, recurring projections, scheduled stage transitions, planned logs) |
 | **Global Hub** | `todo` | Grow Tasks (bidirectional HA To-Do list synced with iGro reminders) |
-| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants, Photoperiod, Power (`W`), Energy (`kWh`, Energy Dashboard compatible), Electricity Cost, Climate Controller |
-| **Environment** | `binary_sensor` | VPD Alert, Temperature Alert, Humidity Alert, Climate Failsafe |
+| **Environment** | `sensor` | Temperature, Humidity, VPD (kPa), VPD Status, Active Plants, Photoperiod, PPFD (`µmol/m²/s`), DLI (`mol/m²/d`), Power (`W`), Energy (`kWh`, Energy Dashboard compatible), Electricity Cost, Climate Controller |
+| **Environment** | `binary_sensor` | VPD Alert, Temperature Alert, Humidity Alert, DLI Alert, Climate Failsafe |
 | **Environment** | `switch` | Light Schedule (enable/disable automated light switch timer) |
 | **Environment** | `select` | Climate Control Mode (`off` / `manual` / `auto_vpd` / `auto_climate` / `esphome_mimo`) |
 | **Environment** | `number` | Target VPD (`kPa`), Target Temperature (`°C`), Target Humidity (`%`) |
@@ -249,5 +254,4 @@ action:
 ---
 
 ## 🗺️ Upcoming Roadmap
-- **Lighting & DLI / PPFD Tracking (#4)**: Canopy PPFD / Lux sensor binding and daily light integral (DLI) targets.
 - **Timelapse Video/GIF Generator (#3)**: Export MP4/GIF timelapses directly from your plant Photo Journal.

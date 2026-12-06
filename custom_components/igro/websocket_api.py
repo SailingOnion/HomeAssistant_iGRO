@@ -36,6 +36,7 @@ from .const import (
     PLANT_TYPES,
     POLLEN_DONOR_TYPES,
     POLLEN_VIABILITIES,
+    STAGE_DLI_TARGETS,
     STAGE_LABELS,
     STAGE_VPD_TARGETS,
 )
@@ -184,6 +185,7 @@ async def ws_get_state(
             ),
             "fertigation_events": data.get("fertigation_events", []),
             "energy_snapshots": data.get("energy_snapshots", []),
+            "dli_snapshots": data.get("dli_snapshots", []),
             "grow_expenses": data.get("grow_expenses", []),
             "summary": data.get("summary", {}),
             "meta": {
@@ -192,6 +194,10 @@ async def ws_get_state(
                 "stage_vpd_targets": {
                     k: {"min": v[0], "max": v[1]}
                     for k, v in STAGE_VPD_TARGETS.items()
+                },
+                "stage_dli_targets": {
+                    k: {"min": v[0], "max": v[1]}
+                    for k, v in STAGE_DLI_TARGETS.items()
                 },
                 "plant_types": PLANT_TYPES,
                 "mediums": GROW_MEDIUMS,
@@ -231,6 +237,7 @@ def ws_list_ha_entities(
     sensors: list[dict[str, str]] = []
     power: list[dict[str, str]] = []
     energy: list[dict[str, str]] = []
+    illuminance: list[dict[str, str]] = []
     binary_sensors: list[dict[str, str]] = []
     numbers: list[dict[str, str]] = []
     selects: list[dict[str, str]] = []
@@ -283,6 +290,12 @@ def ws_list_ha_entities(
                 power.append(item)
             if dc == "energy" or unit in ("kwh", "wh", "mwh"):
                 energy.append(item)
+            if (
+                dc == "illuminance"
+                or unit in ("lx", "lux", "klx", "µmol/m²/s", "umol/m2/s", "umol/s/m2", "ppfd")
+                or any(tok in eid for tok in ("ppfd", "par_", "_par", "lux", "illuminance"))
+            ):
+                illuminance.append(item)
 
     connection.send_result(
         msg["id"],
@@ -293,6 +306,7 @@ def ws_list_ha_entities(
             "co2": co2,
             "power": power,
             "energy": energy,
+            "illuminance": illuminance,
             "controls": controls,
             "cameras": cameras,
             "sensors": sensors,

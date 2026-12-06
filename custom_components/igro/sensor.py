@@ -270,6 +270,41 @@ ENVIRONMENT_SENSORS: tuple[IGroSensorDesc, ...] = (
             ),
         },
     ),
+    IGroSensorDesc(
+        key="ppfd",
+        name="PPFD",
+        icon="mdi:white-balance-sunny",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement="µmol/m²/s",
+        value_fn=lambda e: e.get("ppfd"),
+        attrs_fn=lambda e: {
+            "source_entity": e.get("light_sensor_entity_id"),
+            "raw_reading": e.get("ppfd_raw"),
+            "raw_unit": e.get("ppfd_raw_unit"),
+            "lux_to_ppfd_factor": e.get("lux_to_ppfd_factor"),
+            "projected_dli_mol": e.get("projected_dli_mol"),
+            "light_power_w": e.get("light_power_w"),
+        },
+    ),
+    IGroSensorDesc(
+        key="dli",
+        name="DLI",
+        icon="mdi:sun-wireless",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="mol/m²/d",
+        value_fn=lambda e: e.get("dli_today_mol")
+        if e.get("light_sensor_entity_id")
+        else None,
+        attrs_fn=lambda e: {
+            "today_date": e.get("dli_today_date"),
+            "target_min": e.get("effective_dli_min"),
+            "target_max": e.get("effective_dli_max"),
+            "status": e.get("dli_status"),
+            "projected_dli_mol": e.get("projected_dli_mol"),
+            "avg_ppfd": e.get("dli_avg_ppfd"),
+            "peak_ppfd": e.get("dli_peak_ppfd"),
+        },
+    ),
 )
 
 PLANT_SENSORS: tuple[IGroSensorDesc, ...] = (
