@@ -28,14 +28,14 @@ class IGroEnvironmentLightScheduleSwitch(IGroEnvironmentEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        env = self._environment
+        env = self._env
         if env is None:
             return None
         return bool(env.get("light_schedule_enabled"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        env = self._environment
+        env = self._env
         if env is None:
             return None
         ls = env.get("light_schedule_state") or {}

@@ -40,6 +40,11 @@ from .calculations import (
     to_kwh,
     to_watts,
 )
+from .climate_control import (
+    IGroClimateController,
+    compute_climate_control_outputs,
+    detect_environment_day_phase,
+)
 from .const import (
     ACTIVE_STAGES,
     DEFAULT_LEAF_TEMP_OFFSET_C,
@@ -88,6 +93,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.db = db
         self.media_dir = media_dir
         self.fertigation = IGroFertigationController(hass, self)
+        self.climate = IGroClimateController(hass, self)
         self._tracked_entities: set[str] = set()
         self._unsub_state_listener: CALLBACK_TYPE | None = None
         self._thermal_cutoff_active: dict[str, bool] = {}
@@ -421,11 +427,26 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "light_entity_id",
                 "exhaust_entity_id",
                 "humidifier_entity_id",
+                "dehumidifier_entity_id",
+                "heater_entity_id",
+                "cooler_entity_id",
+                "circ_fan_entity_id",
                 "tariff_entity_id",
             ):
                 ent_id = env.get(key)
                 if ent_id:
                     tracked_entity_ids.add(ent_id)
+            mimo_cfg = env.get("esphome_mimo_config") or {}
+            for m_key in (
+                "status_entity_id",
+                "mode_entity_id",
+                "override_entity_id",
+                "fan_duty_entity_id",
+                "humidifier_duty_entity_id",
+                "light_duty_entity_id",
+            ):
+                if mimo_cfg.get(m_key):
+                    tracked_entity_ids.add(mimo_cfg[m_key])
             for list_key in ("power_entity_ids", "energy_entity_ids"):
                 for ent_id in env.get(list_key) or []:
                     if ent_id:
@@ -593,11 +614,39 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             cum_kwh = round(float(env_eff.get("cumulative_energy_kwh") or 0.0), 3)
             cum_cost = round(float(env_eff.get("cumulative_energy_cost") or 0.0), 2)
 
+            # Closed-loop climate control & ESPHome MIMO telemetry (Issues #5 & #6)
+            light_state_live = self._read_raw_state(env_eff.get("light_entity_id"))
+            day_phase = detect_environment_day_phase(
+                env_eff, light_state_live, light_eval
+            )
+            climate_out = compute_climate_control_outputs(
+                env_eff,
+                temp_c=temp_c,
+                humidity=humidity,
+                vpd_kpa=vpd_kpa,
+                phase=day_phase,
+                active_plants=active_env_plants,
+                prev_state=self.climate._prev_eval.get(eid),
+            )
+            climate_failsafe = bool(
+                climate_out.get("failsafe_active")
+                or climate_out.get("thermal_cutoff_active")
+            )
+            if climate_failsafe:
+                alerts_count += 1
+
             envs_map[eid] = {
                 **env_eff,
                 "light_schedule_enabled": bool(env_eff.get("light_schedule_enabled")),
                 "light_auto_stage_flip": bool(env_eff.get("light_auto_stage_flip")),
                 "light_schedule_state": light_eval,
+                "climate_state": climate_out,
+                "climate_failsafe": climate_failsafe,
+                "climate_failsafe_status": (
+                    climate_out.get("failsafe_reason")
+                    or ("thermal_cutoff" if climate_out.get("thermal_cutoff_active") else "ok")
+                ),
+                "esphome_status": self.climate.read_esphome_telemetry(env_eff),
                 "power_w": power_w,
                 "effective_tariff_rate": effective_tariff,
                 "cumulative_energy_kwh": cum_kwh,
@@ -614,10 +663,18 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "vpd_kpa": vpd_kpa,
                 "dew_point_c": dew_point_c,
                 "co2": co2,
-                "light_state": self._read_raw_state(env_eff.get("light_entity_id")),
+                "light_state": light_state_live,
                 "exhaust_state": self._read_raw_state(env_eff.get("exhaust_entity_id")),
                 "humidifier_state": self._read_raw_state(
                     env_eff.get("humidifier_entity_id")
+                ),
+                "dehumidifier_state": self._read_raw_state(
+                    env_eff.get("dehumidifier_entity_id")
+                ),
+                "heater_state": self._read_raw_state(env_eff.get("heater_entity_id")),
+                "cooler_state": self._read_raw_state(env_eff.get("cooler_entity_id")),
+                "circ_fan_state": self._read_raw_state(
+                    env_eff.get("circ_fan_entity_id")
                 ),
                 "effective_vpd_min": vpd_min,
                 "effective_vpd_max": vpd_max,
@@ -632,6 +689,12 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "plant_ids": [p["id"] for p in env_plants],
             }
             await self._async_reconcile_light_schedule(envs_map[eid], light_eval)
+            await self.climate.async_apply_climate_outputs(envs_map[eid], climate_out)
+            if envs_map[eid]["esphome_status"].get("configured"):
+                await self.climate.async_sync_esphome_mimo(envs_map[eid], climate_out)
+                envs_map[eid]["esphome_status"] = self.climate.read_esphome_telemetry(
+                    envs_map[eid]
+                )
 
         # Attach photo URLs to recent_photos
         recent_photos = [

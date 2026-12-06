@@ -212,6 +212,17 @@ EVENT_FERTIGATION_EMERGENCY_STOP = f"{DOMAIN}_fertigation_emergency_stop"
 EVENT_DOSING_RUN_COMPLETED = f"{DOMAIN}_dosing_run_completed"
 EVENT_DOSING_SAFETY_ABORT = f"{DOMAIN}_dosing_safety_abort"
 EVENT_LIGHT_SCHEDULE_TOGGLED = f"{DOMAIN}_light_schedule_toggled"
+EVENT_CLIMATE_ACTION = f"{DOMAIN}_climate_action"
+EVENT_ESPHOME_SYNCED = f"{DOMAIN}_esphome_synced"
+
+# Climate control modes (Issues #5 & #6)
+CLIMATE_CONTROL_MODES: list[str] = [
+    "off",
+    "manual",
+    "auto_vpd",
+    "auto_climate",
+    "esphome_mimo",
+]
 
 # Services
 SERVICE_LOG_ACTION = "log_action"
@@ -229,6 +240,8 @@ SERVICE_EMERGENCY_STOP = "emergency_stop"
 SERVICE_SET_LIGHT_SCHEDULE = "set_light_schedule"
 SERVICE_OVERRIDE_LIGHT = "override_light"
 SERVICE_LOG_EXPENSE = "log_expense"
+SERVICE_SET_CLIMATE_MODE = "set_climate_mode"
+SERVICE_SYNC_CONTROLLER = "sync_controller"
 
 # Consumable / grow expense categories
 EXPENSE_CATEGORIES: list[str] = [

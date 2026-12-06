@@ -247,6 +247,29 @@ ENVIRONMENT_SENSORS: tuple[IGroSensorDesc, ...] = (
             "currency_symbol": e.get("currency") or "$",
         },
     ),
+    IGroSensorDesc(
+        key="climate_controller",
+        name="Climate Controller",
+        icon="mdi:thermostat-auto",
+        value_fn=lambda e: (e.get("climate_state") or {}).get("mode")
+        or e.get("climate_control_mode")
+        or "off",
+        attrs_fn=lambda e: {
+            **(e.get("climate_state") or {}),
+            "esphome_sync_status": (e.get("esphome_status") or {}).get("sync_status"),
+            "esphome_online": (e.get("esphome_status") or {}).get("online"),
+            "esphome_fan_duty_pct": (e.get("esphome_status") or {}).get("fan_duty_pct"),
+            "esphome_humidifier_duty_pct": (e.get("esphome_status") or {}).get(
+                "humidifier_duty_pct"
+            ),
+            "esphome_light_duty_pct": (e.get("esphome_status") or {}).get(
+                "light_duty_pct"
+            ),
+            "esphome_manual_override": (e.get("esphome_status") or {}).get(
+                "manual_override"
+            ),
+        },
+    ),
 )
 
 PLANT_SENSORS: tuple[IGroSensorDesc, ...] = (

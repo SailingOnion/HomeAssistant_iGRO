@@ -16,6 +16,7 @@ from .calculations import (
 )
 from .const import (
     ACTIVE_STAGES,
+    CLIMATE_CONTROL_MODES,
     DOMAIN,
     EVENT_HARVEST_RECORDED,
     EVENT_LOG_CREATED,
@@ -36,8 +37,10 @@ from .const import (
     SERVICE_MIX_RESERVOIR_BATCH,
     SERVICE_OVERRIDE_LIGHT,
     SERVICE_RECORD_HARVEST,
+    SERVICE_SET_CLIMATE_MODE,
     SERVICE_SET_LIGHT_SCHEDULE,
     SERVICE_SET_STAGE,
+    SERVICE_SYNC_CONTROLLER,
 )
 from .coordinator import IGroCoordinator
 from .http_api import async_capture_camera_photo
@@ -616,6 +619,28 @@ async def async_register_services(hass: HomeAssistant) -> None:
         )
         await coordinator.async_request_refresh()
 
+    async def handle_set_climate_mode(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        env_id = _resolve_environment_id(coordinator, call.data["environment"])
+        await coordinator.db.async_update_environment(
+            env_id, {"climate_control_mode": call.data["mode"]}
+        )
+        coordinator.climate.clear_state(env_id)
+        await coordinator.async_request_refresh()
+
+    async def handle_sync_controller(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        env_id = _resolve_environment_id(coordinator, call.data["environment"])
+        env = (coordinator.data or {}).get("environments", {}).get(env_id)
+        if env is None:
+            raise HomeAssistantError(f"Environment '{call.data['environment']}' not found")
+        cs = env.get("climate_state") or {}
+        coordinator.climate.clear_state(env_id)
+        await coordinator.climate.async_sync_esphome_mimo(
+            env, cs, force=bool(call.data.get("force", True))
+        )
+        await coordinator.async_request_refresh()
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_FERTIGATE_PLANT,
@@ -716,6 +741,30 @@ async def async_register_services(hass: HomeAssistant) -> None:
         ),
     )
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CLIMATE_MODE,
+        handle_set_climate_mode,
+        schema=vol.Schema(
+            {
+                vol.Required("environment"): cv.string,
+                vol.Required("mode"): vol.In(CLIMATE_CONTROL_MODES),
+            }
+        ),
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SYNC_CONTROLLER,
+        handle_sync_controller,
+        schema=vol.Schema(
+            {
+                vol.Required("environment"): cv.string,
+                vol.Optional("force", default=True): cv.boolean,
+            }
+        ),
+    )
+
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
     """Unregister iGro services on unload."""
@@ -735,6 +784,8 @@ async def async_unregister_services(hass: HomeAssistant) -> None:
         SERVICE_SET_LIGHT_SCHEDULE,
         SERVICE_OVERRIDE_LIGHT,
         SERVICE_LOG_EXPENSE,
+        SERVICE_SET_CLIMATE_MODE,
+        SERVICE_SYNC_CONTROLLER,
     ):
         if hass.services.has_service(DOMAIN, svc):
             hass.services.async_remove(DOMAIN, svc)

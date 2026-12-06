@@ -624,3 +624,41 @@ log_expense:
       selector:
         text:
           multiline: true
+
+set_climate_mode:
+  name: Set environment climate control mode
+  description: Switch an environment's closed-loop climate controller between off, manual, auto_vpd, auto_climate, and esphome_mimo.
+  fields:
+    environment:
+      name: Environment
+      description: Environment ID or exact environment name.
+      required: true
+      selector:
+        text:
+    mode:
+      name: Control mode
+      required: true
+      selector:
+        select:
+          options:
+            - "off"
+            - "manual"
+            - "auto_vpd"
+            - "auto_climate"
+            - "esphome_mimo"
+
+sync_controller:
+  name: Sync ESPHome MIMO controller setpoints
+  description: Immediately push an environment's active stage and Day/Night climate setpoints (VPD, Temp, RH, Leaf Offset, Light %, Ramp) to its bound ESPHome MIMO controller.
+  fields:
+    environment:
+      name: Environment
+      description: Environment ID or exact environment name.
+      required: true
+      selector:
+        text:
+    force:
+      name: Force resync even if unchanged
+      default: true
+      selector:
+        boolean:
