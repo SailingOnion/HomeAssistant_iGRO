@@ -29,6 +29,7 @@ from .calculations import (
 )
 from .const import (
     DEFAULT_LEAF_TEMP_OFFSET_C,
+    DEFAULT_LUX_TO_PPFD_FACTOR,
     GROW_STAGES,
     LIGHT_SCHEDULE_PRESETS,
     LOG_TYPE_STAGE_CHANGE,
@@ -36,7 +37,7 @@ from .const import (
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 def utc_now_iso() -> str:
@@ -185,6 +186,14 @@ class IGroDatabase:
                     thermal_dim_min_pct INTEGER NOT NULL DEFAULT 30,
                     esphome_mimo_config_json TEXT,
                     stage_climate_recipes_json TEXT,
+                    light_sensor_entity_id TEXT,
+                    lux_to_ppfd_factor REAL NOT NULL DEFAULT 0.015,
+                    light_power_entity_id TEXT,
+                    target_dli_min REAL,
+                    target_dli_max REAL,
+                    dli_today_mol REAL NOT NULL DEFAULT 0.0,
+                    dli_today_date TEXT,
+                    last_ppfd_sample_at TEXT,
                     temp_entity_id TEXT,
                     humidity_entity_id TEXT,
                     co2_entity_id TEXT,
@@ -666,6 +675,20 @@ class IGroDatabase:
 
                 CREATE INDEX IF NOT EXISTS idx_energy_snaps_env_date ON energy_snapshots(environment_id, snapshot_date DESC);
                 CREATE INDEX IF NOT EXISTS idx_grow_expenses_date ON grow_expenses(incurred_at DESC);
+
+                CREATE TABLE IF NOT EXISTS dli_snapshots (
+                    id TEXT PRIMARY KEY,
+                    environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+                    snapshot_date TEXT NOT NULL,
+                    dli_mol REAL NOT NULL DEFAULT 0.0,
+                    avg_ppfd REAL,
+                    peak_ppfd REAL,
+                    sample_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(environment_id, snapshot_date)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_dli_snaps_env_date ON dli_snapshots(environment_id, snapshot_date DESC);
                 """
             )
             # Safe additive migrations for pre-v6 databases
@@ -770,6 +793,14 @@ class IGroDatabase:
                 ("thermal_dim_min_pct", "INTEGER NOT NULL DEFAULT 30"),
                 ("esphome_mimo_config_json", "TEXT"),
                 ("stage_climate_recipes_json", "TEXT"),
+                ("light_sensor_entity_id", "TEXT"),
+                ("lux_to_ppfd_factor", "REAL NOT NULL DEFAULT 0.015"),
+                ("light_power_entity_id", "TEXT"),
+                ("target_dli_min", "REAL"),
+                ("target_dli_max", "REAL"),
+                ("dli_today_mol", "REAL NOT NULL DEFAULT 0.0"),
+                ("dli_today_date", "TEXT"),
+                ("last_ppfd_sample_at", "TEXT"),
             ):
                 if col_name not in env_cols:
                     conn.execute(
@@ -847,6 +878,12 @@ class IGroDatabase:
                 dict(r)
                 for r in conn.execute(
                     "SELECT * FROM grow_expenses ORDER BY incurred_at DESC, created_at DESC"
+                ).fetchall()
+            ]
+            dli_snapshots = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM dli_snapshots ORDER BY snapshot_date DESC LIMIT 180"
                 ).fetchall()
             ]
             plants = [
@@ -1163,6 +1200,7 @@ class IGroDatabase:
                 "daily_channel_dose": daily_channel_dose,
                 "energy_snapshots": energy_snapshots,
                 "grow_expenses": grow_expenses,
+                "dli_snapshots": dli_snapshots,
                 "totals": {
                     "logs": total_logs,
                     "photos": total_photos,
@@ -1306,6 +1344,26 @@ class IGroDatabase:
                 if data.get("stage_climate_recipes")
                 else None
             ),
+            "light_sensor_entity_id": data.get("light_sensor_entity_id") or None,
+            "lux_to_ppfd_factor": (
+                float(data["lux_to_ppfd_factor"])
+                if data.get("lux_to_ppfd_factor") not in (None, "")
+                else DEFAULT_LUX_TO_PPFD_FACTOR
+            ),
+            "light_power_entity_id": data.get("light_power_entity_id") or None,
+            "target_dli_min": (
+                float(data["target_dli_min"])
+                if data.get("target_dli_min") not in (None, "")
+                else None
+            ),
+            "target_dli_max": (
+                float(data["target_dli_max"])
+                if data.get("target_dli_max") not in (None, "")
+                else None
+            ),
+            "dli_today_mol": 0.0,
+            "dli_today_date": None,
+            "last_ppfd_sample_at": None,
             "temp_entity_id": data.get("temp_entity_id") or None,
             "humidity_entity_id": data.get("humidity_entity_id") or None,
             "co2_entity_id": data.get("co2_entity_id") or None,
@@ -1386,6 +1444,11 @@ class IGroDatabase:
             "exhaust_failsafe_pct",
             "thermal_dim_start_c",
             "thermal_dim_min_pct",
+            "light_sensor_entity_id",
+            "lux_to_ppfd_factor",
+            "light_power_entity_id",
+            "target_dli_min",
+            "target_dli_max",
             "temp_entity_id",
             "humidity_entity_id",
             "co2_entity_id",
@@ -1470,10 +1533,23 @@ class IGroDatabase:
                 "night_vpd_target",
                 "day_light_intensity_pct",
                 "thermal_dim_start_c",
+                "target_dli_min",
+                "target_dli_max",
             ):
                 if opt_float in updates:
                     v = updates[opt_float]
                     updates[opt_float] = float(v) if v not in (None, "") else None
+            if "lux_to_ppfd_factor" in updates:
+                v = updates["lux_to_ppfd_factor"]
+                updates["lux_to_ppfd_factor"] = (
+                    float(v) if v not in (None, "") else DEFAULT_LUX_TO_PPFD_FACTOR
+                )
+            for nullable_light_ent in (
+                "light_sensor_entity_id",
+                "light_power_entity_id",
+            ):
+                if nullable_light_ent in updates and updates[nullable_light_ent] == "":
+                    updates[nullable_light_ent] = None
             for req_float, f_def in (
                 ("climate_deadband_temp_c", 0.5),
                 ("climate_deadband_rh", 3.0),
@@ -5173,3 +5249,144 @@ class IGroDatabase:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM grow_expenses WHERE id = ?", (expense_id,))
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Lighting / DLI & PPFD Tracking (Issue #4)
+    # ------------------------------------------------------------------
+    async def async_record_dli_step(
+        self,
+        env_id: str,
+        *,
+        delta_dli: float,
+        ppfd: float | None,
+        sample_at_iso: str,
+        snapshot_date: str,
+    ) -> dict[str, Any] | None:
+        """Persist incremental daily DLI (mol/m²) with automatic local-midnight rollover."""
+        return await self._run(
+            self._record_dli_step_sync,
+            env_id,
+            delta_dli,
+            ppfd,
+            sample_at_iso,
+            snapshot_date,
+        )
+
+    def _record_dli_step_sync(
+        self,
+        env_id: str,
+        delta_dli: float,
+        ppfd: float | None,
+        sample_at_iso: str,
+        snapshot_date: str,
+    ) -> dict[str, Any] | None:
+        inc = max(0.0, float(delta_dli or 0.0))
+        now = utc_now_iso()
+        with self._connect() as conn:
+            env_row = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            if not env_row:
+                return None
+
+            same_day = env_row["dli_today_date"] == snapshot_date
+            base_dli = float(env_row["dli_today_mol"] or 0.0) if same_day else 0.0
+            new_dli = round(base_dli + inc, 6)
+
+            conn.execute(
+                """
+                UPDATE environments
+                SET dli_today_mol = ?,
+                    dli_today_date = ?,
+                    last_ppfd_sample_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (new_dli, snapshot_date, sample_at_iso, now, env_id),
+            )
+
+            snap = conn.execute(
+                """
+                SELECT * FROM dli_snapshots
+                WHERE environment_id = ? AND snapshot_date = ?
+                """,
+                (env_id, snapshot_date),
+            ).fetchone()
+
+            if snap:
+                old_cnt = int(snap["sample_count"] or 0)
+                old_avg = snap["avg_ppfd"]
+                old_peak = snap["peak_ppfd"]
+                if ppfd is not None and ppfd > 0:
+                    new_cnt = old_cnt + 1
+                    new_avg = round(
+                        (
+                            ((float(old_avg) * old_cnt) if old_avg is not None else 0.0)
+                            + float(ppfd)
+                        )
+                        / new_cnt,
+                        1,
+                    )
+                    new_peak = round(max(float(old_peak or 0.0), float(ppfd)), 1)
+                else:
+                    new_cnt = old_cnt
+                    new_avg = old_avg
+                    new_peak = old_peak
+                conn.execute(
+                    """
+                    UPDATE dli_snapshots
+                    SET dli_mol = ?, avg_ppfd = ?, peak_ppfd = ?,
+                        sample_count = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_dli, new_avg, new_peak, new_cnt, now, snap["id"]),
+                )
+            elif new_dli > 0 or (ppfd is not None and ppfd > 0):
+                conn.execute(
+                    """
+                    INSERT INTO dli_snapshots (
+                        id, environment_id, snapshot_date, dli_mol,
+                        avg_ppfd, peak_ppfd, sample_count, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uuid.uuid4().hex[:12],
+                        env_id,
+                        snapshot_date,
+                        new_dli,
+                        round(float(ppfd), 1) if ppfd and ppfd > 0 else None,
+                        round(float(ppfd), 1) if ppfd and ppfd > 0 else None,
+                        1 if ppfd and ppfd > 0 else 0,
+                        now,
+                    ),
+                )
+
+            updated = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            return _deserialize_environment(updated)
+
+    async def async_reset_environment_dli(self, env_id: str) -> dict[str, Any] | None:
+        """Reset an environment's daily DLI accumulator to 0."""
+        return await self._run(self._reset_environment_dli_sync, env_id)
+
+    def _reset_environment_dli_sync(self, env_id: str) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """
+                UPDATE environments
+                SET dli_today_mol = 0.0, last_ppfd_sample_at = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, env_id),
+            )
+            updated = conn.execute(
+                "SELECT * FROM environments WHERE id = ?", (env_id,)
+            ).fetchone()
+            return _deserialize_environment(updated)

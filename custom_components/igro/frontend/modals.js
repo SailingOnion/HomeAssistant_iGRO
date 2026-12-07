@@ -21,8 +21,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.3.0";
-import { renderLineChartSvg } from "./charts.js?v=1.3.0";
+} from "./api.js?v=1.4.0";
+import { renderLineChartSvg } from "./charts.js?v=1.4.0";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -323,6 +323,41 @@ export function renderEnvironmentModal(env, state, haEntities) {
                   <input type="checkbox" name="light_auto_stage_flip" ${env?.light_auto_stage_flip ? "checked" : ""} />
                   <span>Auto-flip 18/6 ↔ 12/12 on Stage</span>
                 </label>
+              </div>
+
+              <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">☀️ Lighting Intensity — PPFD / PAR &amp; Daily Light Integral (DLI)</div>
+
+              <div class="form-field full">
+                <label class="form-label">PPFD / PAR or Lux Sensor (auto-converts Lux → PPFD)</label>
+                <select class="select" name="light_sensor_entity_id">
+                  ${entityOptionsHtml([...(haEntities.illuminance || []), ...(haEntities.sensors || [])], env?.light_sensor_entity_id, "None")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lux → PPFD Factor</label>
+                <input class="input" type="number" step="0.0005" min="0.001" max="1" name="lux_to_ppfd_factor" value="${env?.lux_to_ppfd_factor ?? 0.015}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Light Power Sensor (W, optional)</label>
+                <select class="select" name="light_power_entity_id">
+                  ${entityOptionsHtml(haEntities.power, env?.light_power_entity_id, "None")}
+                </select>
+              </div>
+              <div class="form-field full">
+                <div class="chip-selector">
+                  <button type="button" class="chip-opt" data-lux-factor="0.015">Full-Spec LED (0.015)</button>
+                  <button type="button" class="chip-opt" data-lux-factor="0.014">Cool LED (0.014)</button>
+                  <button type="button" class="chip-opt" data-lux-factor="0.012">HPS (0.012)</button>
+                  <button type="button" class="chip-opt" data-lux-factor="0.0185">Sunlight (0.0185)</button>
+                </div>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Min DLI Target (mol/m²/d)</label>
+                <input class="input" type="number" step="1" min="0" max="100" name="target_dli_min" placeholder="Auto (stage)" value="${env?.target_dli_min ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Max DLI Target (mol/m²/d)</label>
+                <input class="input" type="number" step="1" min="0" max="100" name="target_dli_max" placeholder="Auto (stage)" value="${env?.target_dli_max ?? ""}" />
               </div>
 
               <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">⚡ Energy, Power &amp; Electricity Cost Tracking</div>

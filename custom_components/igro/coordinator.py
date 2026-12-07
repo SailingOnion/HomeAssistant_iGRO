@@ -23,15 +23,20 @@ from .calculations import (
     calculate_dew_point_c,
     calculate_vpd_kpa,
     compute_clone_stats,
+    compute_dli_step,
     compute_energy_step_delta,
     compute_germination_rate_pct,
     compute_harvest_metrics,
     compute_pheno_overall_score,
     compute_plant_day_metrics,
     compute_stage_target_light_hours,
+    convert_to_ppfd,
     days_since,
+    estimate_projected_dli,
+    evaluate_dli_status,
     evaluate_light_schedule,
     evaluate_range_status,
+    get_effective_dli_targets,
     get_effective_vpd_targets,
     normalize_tariff_rate,
     parse_iso_datetime,
@@ -48,6 +53,7 @@ from .climate_control import (
 from .const import (
     ACTIVE_STAGES,
     DEFAULT_LEAF_TEMP_OFFSET_C,
+    DEFAULT_LUX_TO_PPFD_FACTOR,
     DOMAIN,
     EVENT_LIGHT_SCHEDULE_TOGGLED,
     EVENT_REMINDER_DUE,
@@ -408,6 +414,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         alerts_count = 0
         raw_energy_snaps: list[dict[str, Any]] = snapshot.get("energy_snapshots", [])
         raw_expenses: list[dict[str, Any]] = snapshot.get("grow_expenses", [])
+        raw_dli_snaps: list[dict[str, Any]] = snapshot.get("dli_snapshots", [])
         now_local = dt_util.now()
         today_local_str = now_local.date().isoformat()
         now_utc_sample = datetime.now(UTC)
@@ -415,6 +422,11 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today_snap_by_env: dict[str, dict[str, Any]] = {
             s["environment_id"]: s
             for s in raw_energy_snaps
+            if s.get("snapshot_date") == today_local_str
+        }
+        today_dli_by_env: dict[str, dict[str, Any]] = {
+            s["environment_id"]: s
+            for s in raw_dli_snaps
             if s.get("snapshot_date") == today_local_str
         }
 
@@ -425,6 +437,8 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "humidity_entity_id",
                 "co2_entity_id",
                 "light_entity_id",
+                "light_sensor_entity_id",
+                "light_power_entity_id",
                 "exhaust_entity_id",
                 "humidifier_entity_id",
                 "dehumidifier_entity_id",
@@ -635,11 +649,96 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if climate_failsafe:
                 alerts_count += 1
 
+            # Real-time PPFD & Daily Light Integral (DLI) integration (Issue #4)
+            light_sensor_eid = env_eff.get("light_sensor_entity_id")
+            lux_factor = float(
+                env_eff.get("lux_to_ppfd_factor")
+                if env_eff.get("lux_to_ppfd_factor") not in (None, "")
+                else DEFAULT_LUX_TO_PPFD_FACTOR
+            )
+            raw_light_val, raw_light_unit = self._read_float_state(light_sensor_eid)
+            ppfd_val = (
+                convert_to_ppfd(raw_light_val, raw_light_unit, lux_factor)
+                if raw_light_val is not None
+                else None
+            )
+            lp_val, lp_unit = self._read_float_state(
+                env_eff.get("light_power_entity_id")
+            )
+            light_power_w = (
+                round(to_watts(lp_val, lp_unit), 1) if lp_val is not None else None
+            )
+
+            if light_sensor_eid:
+                same_dli_day = env_eff.get("dli_today_date") == today_local_str
+                delta_dli = (
+                    compute_dli_step(
+                        ppfd_val, env_eff.get("last_ppfd_sample_at"), now_utc_sample
+                    )
+                    if same_dli_day
+                    else 0.0
+                )
+                prev_ppfd_dt = parse_iso_datetime(env_eff.get("last_ppfd_sample_at"))
+                should_persist_dli = (
+                    not same_dli_day
+                    or delta_dli > 0
+                    or prev_ppfd_dt is None
+                    or (now_utc_sample - prev_ppfd_dt).total_seconds() >= 25.0
+                )
+                if should_persist_dli:
+                    rec_dli_env = await self.db.async_record_dli_step(
+                        eid,
+                        delta_dli=delta_dli,
+                        ppfd=ppfd_val,
+                        sample_at_iso=now_utc_iso_str,
+                        snapshot_date=today_local_str,
+                    )
+                    if rec_dli_env is not None:
+                        env_eff = rec_dli_env
+
+            dli_today_mol = (
+                round(float(env_eff.get("dli_today_mol") or 0.0), 2)
+                if env_eff.get("dli_today_date") == today_local_str
+                else 0.0
+            )
+            dli_min, dli_max = get_effective_dli_targets(env_eff, active_env_plants)
+            projected_dli = estimate_projected_dli(ppfd_val, light_eval.get("on_hours"))
+            dli_status = (
+                evaluate_dli_status(
+                    dli_today_mol,
+                    projected_dli,
+                    dli_min,
+                    dli_max,
+                    is_lights_on=(day_phase == "day"),
+                )
+                if light_sensor_eid
+                else "unknown"
+            )
+            dli_alert = bool(
+                light_sensor_eid and dli_status in (VPD_STATUS_LOW, VPD_STATUS_HIGH)
+            )
+            if dli_alert:
+                alerts_count += 1
+            today_dli_snap = today_dli_by_env.get(eid) or {}
+
             envs_map[eid] = {
                 **env_eff,
                 "light_schedule_enabled": bool(env_eff.get("light_schedule_enabled")),
                 "light_auto_stage_flip": bool(env_eff.get("light_auto_stage_flip")),
                 "light_schedule_state": light_eval,
+                "ppfd": ppfd_val,
+                "ppfd_raw": raw_light_val,
+                "ppfd_raw_unit": raw_light_unit,
+                "lux_to_ppfd_factor": lux_factor,
+                "light_power_w": light_power_w,
+                "dli_today_mol": dli_today_mol,
+                "projected_dli_mol": projected_dli,
+                "effective_dli_min": dli_min,
+                "effective_dli_max": dli_max,
+                "dli_status": dli_status,
+                "dli_alert": dli_alert,
+                "dli_avg_ppfd": today_dli_snap.get("avg_ppfd"),
+                "dli_peak_ppfd": today_dli_snap.get("peak_ppfd"),
                 "climate_state": climate_out,
                 "climate_failsafe": climate_failsafe,
                 "climate_failsafe_status": (
@@ -1263,6 +1362,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "fertigation_schedules": fert_by_plant,
             "fertigation_events": enriched_fert_events,
             "energy_snapshots": raw_energy_snaps[:180],
+            "dli_snapshots": raw_dli_snaps[:180],
             "grow_expenses": enriched_expenses,
             "summary": {
                 "active_plants": active_plant_count,

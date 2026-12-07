@@ -8,6 +8,8 @@ from typing import Any
 
 from .const import (
     DEFAULT_LEAF_TEMP_OFFSET_C,
+    DEFAULT_LUX_TO_PPFD_FACTOR,
+    STAGE_DLI_TARGETS,
     STAGE_LABELS,
     STAGE_VPD_TARGETS,
     VPD_STATUS_HIGH,
@@ -1293,3 +1295,114 @@ def allocate_energy_and_costs(
             "avg_cost_per_gram": avg_cpg,
         },
     }
+
+
+def convert_to_ppfd(
+    value: float,
+    unit: str | None,
+    lux_to_ppfd_factor: float = DEFAULT_LUX_TO_PPFD_FACTOR,
+) -> float:
+    """Convert a PPFD or Lux/kLux sensor reading to PPFD (µmol/m²/s)."""
+    val = max(0.0, float(value))
+    u = (unit or "").strip().lower()
+    factor = (
+        float(lux_to_ppfd_factor)
+        if lux_to_ppfd_factor is not None and lux_to_ppfd_factor > 0
+        else DEFAULT_LUX_TO_PPFD_FACTOR
+    )
+    if u in ("klx", "klux"):
+        return round(val * 1000.0 * factor, 1)
+    if u in ("lx", "lux", "lm/m²", "lm/m2"):
+        return round(val * factor, 1)
+    return round(val, 1)
+
+
+def compute_dli_step(
+    ppfd: float | None,
+    last_sample_at: str | None,
+    now_utc: datetime,
+) -> float:
+    """Integrate PPFD (µmol/m²/s) over elapsed time into mol/m² (DLI increment)."""
+    if ppfd is None or ppfd <= 0 or not last_sample_at:
+        return 0.0
+    prev_dt = parse_iso_datetime(last_sample_at)
+    if prev_dt is None:
+        return 0.0
+    dt_sec = (now_utc - prev_dt).total_seconds()
+    if dt_sec <= 0 or dt_sec > 3600.0:
+        return 0.0
+    return round((float(ppfd) * dt_sec) / 1_000_000.0, 6)
+
+
+def estimate_projected_dli(
+    ppfd: float | None, on_hours: float | None
+) -> float | None:
+    """Estimate full-day DLI (mol/m²/day) at current PPFD over configured photoperiod."""
+    if ppfd is None or ppfd < 0 or on_hours is None or on_hours <= 0:
+        return None
+    return round((float(ppfd) * float(on_hours) * 3600.0) / 1_000_000.0, 2)
+
+
+def get_effective_dli_targets(
+    env: dict[str, Any], active_plants: list[dict[str, Any]] | None
+) -> tuple[float | None, float | None]:
+    """Return (min_dli, max_dli) honoring environment overrides or active plant stage."""
+    c_min = env.get("target_dli_min")
+    c_max = env.get("target_dli_max")
+    if c_min not in (None, "") or c_max not in (None, ""):
+        return (
+            float(c_min) if c_min not in (None, "") else None,
+            float(c_max) if c_max not in (None, "") else None,
+        )
+    if active_plants:
+        priority = (
+            "flowering",
+            "vegetative",
+            "seedling",
+            "germination",
+            "drying",
+            "curing",
+        )
+        stages = {p.get("stage") for p in active_plants if p.get("stage")}
+        for st in priority:
+            if st in stages and st in STAGE_DLI_TARGETS:
+                return STAGE_DLI_TARGETS[st]
+    return STAGE_DLI_TARGETS["vegetative"]
+
+
+def evaluate_dli_status(
+    dli_today: float | None,
+    projected_dli: float | None,
+    target_min: float | None,
+    target_max: float | None,
+    *,
+    is_lights_on: bool = True,
+) -> str:
+    """Evaluate DLI status ('optimal', 'low', 'high', 'unknown').
+
+    Uses actual dli_today for high-DLI detection immediately, and projected_dli
+    while lights are on (falling back to dli_today when lights are off) so
+    growers don't receive false low-DLI alerts early in the morning.
+    """
+    if target_min is None and target_max is None:
+        return VPD_STATUS_UNKNOWN
+    if dli_today is None and projected_dli is None:
+        return VPD_STATUS_UNKNOWN
+
+    actual = float(dli_today or 0.0)
+    if target_max is not None and actual > target_max:
+        return VPD_STATUS_HIGH
+
+    if is_lights_on and projected_dli is not None and projected_dli > 0:
+        if target_max is not None and projected_dli > target_max * 1.15:
+            return VPD_STATUS_HIGH
+        if target_min is not None and projected_dli < target_min:
+            return VPD_STATUS_LOW
+        return VPD_STATUS_OPTIMAL
+
+    if not is_lights_on and dli_today is not None:
+        if target_min is not None and target_min > 0 and actual < target_min:
+            return VPD_STATUS_LOW
+        return VPD_STATUS_OPTIMAL
+
+    return VPD_STATUS_UNKNOWN

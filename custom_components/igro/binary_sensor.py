@@ -62,6 +62,14 @@ ALERT_SENSORS: tuple[IGroAlertDesc, ...] = (
         flag_key="climate_failsafe",
         status_key="climate_failsafe_status",
     ),
+    IGroAlertDesc(
+        key="dli_alert",
+        name="DLI Alert",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:weather-sunny-alert",
+        flag_key="dli_alert",
+        status_key="dli_status",
+    ),
 )
 
 
