@@ -4,7 +4,7 @@
 
 ---
 
-## ✨ Features (`v1.4.0`)
+## ✨ Features (`v1.5.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -108,9 +108,12 @@
 - Dedicated **Curing & Burping Log** per harvest tracking jar humidity, temperature, and burp checks.
 - Group runs into named **Grow Cycles**, search/filter/sort past harvests in the **🏆 Archive** tab, and export complete plant grow reports in **Markdown (`.md`)** or **JSON (`.json`)**.
 
-### 📷 Photo Journal & Camera Integration
-- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser.
-- **One-click camera capture** from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.) — manually or on a daily automation schedule.
+### 📷 Photo Journal, Camera Integration & 🎬 Timelapse Generator
+- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser — live Temp/RH/VPD is automatically stamped onto new photos.
+- **One-click camera capture & Built-In Daily Auto-Snapshots**: Snap manually from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.), or enable **Daily Lights-On Auto-Snapshots** per Environment (configurable lights-on offset or fixed time, with lights-on guard) or per Plant — zero manual YAML required.
+- **On-Demand Timelapse Video / GIF / WebP Generator**: Compile any plant's or tent's photo journal into an animated **GIF**, **Animated WebP**, or **MP4 (H.264)** video directly inside Home Assistant (`🎬 Create Timelapse` in the Gallery or Plant Photos tab, or via `igro.generate_timelapse`).
+- Filter frames by **stage** and **date range**, customize **FPS** & **resolution width**, optionally burn a translucent **Day # · Stage · Date · VPD** overlay bar onto each frame, and preview or download saved timelapses right in the Gallery.
+- Gracefully detects **Pillow** and **FFmpeg** availability at runtime so iGro keeps zero extra pip requirements.
 - Filter gallery by plant or grow stage, set cover photos, and inspect in a full-screen lightbox.
 
 ### 💾 SQLite Persistence (Zero Extra Dependencies)
@@ -176,6 +179,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.set_stage` / `igro.advance_stage` — Move a plant's growth stage (now, backdated, or scheduled ahead)
 - `igro.batch_set_stage` — Flip multiple plants or an entire tent to a target growth stage (immediate, backdated, or scheduled)
 - `igro.capture_photo` — Capture a snapshot from a Home Assistant camera into the Photo Journal
+- `igro.generate_timelapse` — Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
 - `igro.create_plant` — Create a new plant programmatically
 - `igro.record_harvest` — Record wet/dry/trim weights, rating, keeper status, and tasting notes
 - `igro.create_reminder` / `igro.complete_reminder` — Schedule or complete recurring/one-time grow reminders
@@ -188,7 +192,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.log_expense` — Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
 
 ### Home Assistant Events
-`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
+`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_timelapse_generated`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
 
 ---
 
@@ -253,5 +257,5 @@ action:
 
 ---
 
-## 🗺️ Upcoming Roadmap
-- **Timelapse Video/GIF Generator (#3)**: Export MP4/GIF timelapses directly from your plant Photo Journal.
+## 🗺️ Roadmap & Feedback
+All initial v1.x roadmap features are now shipped in **`v1.5.0`**! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).

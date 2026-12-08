@@ -25,7 +25,11 @@ from .const import (
 )
 from .coordinator import IGroCoordinator
 from .database import IGroDatabase
-from .http_api import IGroPhotoServeView, IGroPhotoUploadView
+from .http_api import (
+    IGroPhotoServeView,
+    IGroPhotoUploadView,
+    IGroTimelapseServeView,
+)
 from .services import async_register_services, async_unregister_services
 from .websocket_api import async_register_websocket_api
 
@@ -76,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("apis_registered"):
         hass.http.register_view(IGroPhotoUploadView())
         hass.http.register_view(IGroPhotoServeView())
+        hass.http.register_view(IGroTimelapseServeView())
         async_register_websocket_api(hass)
         await _async_register_static_frontend(hass)
         domain_data["apis_registered"] = True
@@ -97,7 +102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         frontend_url_path=PANEL_URL_PATH,
         sidebar_title=panel_title,
         sidebar_icon=panel_icon,
-        module_url=f"{STATIC_URL_PATH}/igro-panel.js?v=1.4.0",
+        module_url=f"{STATIC_URL_PATH}/igro-panel.js?v=1.5.0",
         config={"entry_id": entry.entry_id},
         require_admin=False,
     )

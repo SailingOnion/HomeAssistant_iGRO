@@ -155,6 +155,14 @@ export function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+export function formatFileSize(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function formatTemp(tempC, targetUnit = "°C") {
   if (tempC === null || tempC === undefined) return "—";
   if (targetUnit && targetUnit.toUpperCase().includes("F")) {
@@ -694,6 +702,22 @@ export class IGroApi {
     const payload = { type: "igro/analytics/plant", plant_id };
     if (days !== null) payload.days = days;
     return this.hass.callWS(payload);
+  }
+
+  async getTimelapseCapabilities() {
+    return this.hass.callWS({ type: "igro/timelapses/capabilities" });
+  }
+
+  async listTimelapses(filters = {}) {
+    return this.hass.callWS({ type: "igro/timelapses/list", ...filters });
+  }
+
+  async generateTimelapse(data) {
+    return this.hass.callWS({ type: "igro/timelapses/generate", ...data });
+  }
+
+  async deleteTimelapse(timelapse_id) {
+    return this.hass.callWS({ type: "igro/timelapses/delete", timelapse_id });
   }
 
   async getHaHistory(entity_ids = [], hours = 24) {
