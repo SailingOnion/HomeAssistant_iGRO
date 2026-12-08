@@ -39,9 +39,21 @@ from .const import (
     STAGE_DLI_TARGETS,
     STAGE_LABELS,
     STAGE_VPD_TARGETS,
+    TIMELAPSE_FORMATS,
 )
-from .coordinator import IGroCoordinator, photo_url
-from .http_api import async_capture_camera_photo, async_remove_photo_file
+from .coordinator import (
+    IGroCoordinator,
+    photo_url,
+    timelapse_download_url,
+    timelapse_url,
+)
+from .http_api import (
+    async_capture_camera_photo,
+    async_generate_timelapse,
+    async_remove_photo_file,
+    async_remove_timelapse_file,
+)
+from .timelapse import detect_timelapse_capabilities
 
 
 def _get_coordinator(hass: HomeAssistant) -> IGroCoordinator | None:
@@ -87,6 +99,10 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_capture_camera_photo,
         ws_delete_photo,
         ws_set_cover_photo,
+        ws_timelapse_capabilities,
+        ws_list_timelapses,
+        ws_generate_timelapse,
+        ws_delete_timelapse,
         ws_list_presets,
         ws_create_preset,
         ws_update_preset,
@@ -168,6 +184,7 @@ async def ws_get_state(
             "planned_logs": data.get("planned_logs", []),
             "scheduled_stage_changes": data.get("scheduled_stage_changes", []),
             "recent_photos": data.get("recent_photos", []),
+            "timelapses": data.get("timelapses", []),
             "nutrient_presets": data.get("nutrient_presets", []),
             "grow_cycles": data.get("grow_cycles", []),
             "harvests": data.get("harvests", []),
@@ -213,6 +230,7 @@ async def ws_get_state(
                 "expense_categories": EXPENSE_CATEGORIES,
                 "climate_control_modes": CLIMATE_CONTROL_MODES,
                 "default_stage_climate_recipes": DEFAULT_STAGE_CLIMATE_RECIPES,
+                "timelapse_capabilities": detect_timelapse_capabilities(),
                 "temperature_unit": hass.config.units.temperature_unit,
                 "currency": hass.config.currency or "USD",
             },
@@ -1332,6 +1350,166 @@ async def ws_set_cover_photo(
         return
     await coordinator.async_request_refresh()
     connection.send_result(msg["id"], {"plant": updated})
+
+
+# ------------------------------------------------------------------
+# Timelapses WS commands (Issue #3)
+# ------------------------------------------------------------------
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/timelapses/capabilities"}
+)
+@callback
+def ws_timelapse_capabilities(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return available timelapse encoder capabilities (Pillow / ffmpeg)."""
+    connection.send_result(msg["id"], {"capabilities": detect_timelapse_capabilities()})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/timelapses/list",
+        vol.Optional("plant_id"): vol.Any(str, None),
+        vol.Optional("environment_id"): vol.Any(str, None),
+        vol.Optional("limit", default=50): int,
+    }
+)
+@websocket_api.async_response
+async def ws_list_timelapses(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """List saved timelapses with tokenized URLs."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    items = await coordinator.db.async_list_timelapses(
+        plant_id=msg.get("plant_id"),
+        environment_id=msg.get("environment_id"),
+        limit=msg.get("limit", 50),
+    )
+    plants = (coordinator.data or {}).get("plants", {})
+    envs = (coordinator.data or {}).get("environments", {})
+    enriched = [
+        {
+            **tl,
+            "url": timelapse_url(tl["id"], tl["access_token"]),
+            "download_url": timelapse_download_url(tl["id"], tl["access_token"]),
+            "plant_name": (
+                plants[tl["plant_id"]]["name"] if tl.get("plant_id") in plants else None
+            ),
+            "environment_name": (
+                envs[tl["environment_id"]]["name"]
+                if tl.get("environment_id") in envs
+                else None
+            ),
+        }
+        for tl in items
+    ]
+    connection.send_result(
+        msg["id"],
+        {
+            "timelapses": enriched,
+            "capabilities": detect_timelapse_capabilities(),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/timelapses/generate",
+        vol.Optional("plant_id"): vol.Any(str, None),
+        vol.Optional("environment_id"): vol.Any(str, None),
+        vol.Optional("stage"): vol.Any(str, None),
+        vol.Optional("start_date"): vol.Any(str, None),
+        vol.Optional("end_date"): vol.Any(str, None),
+        vol.Optional("output_format", default="auto"): vol.In(
+            ["auto", *TIMELAPSE_FORMATS]
+        ),
+        vol.Optional("fps", default=4.0): vol.All(
+            vol.Coerce(float), vol.Range(min=0.5, max=30.0)
+        ),
+        vol.Optional("max_width", default=720): vol.All(
+            vol.Coerce(int), vol.Range(min=240, max=1920)
+        ),
+        vol.Optional("show_overlay", default=True): bool,
+        vol.Optional("include_environment_photos", default=False): bool,
+        vol.Optional("title"): vol.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def ws_generate_timelapse(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Generate a timelapse GIF/WebP/MP4 from photo journal frames."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    try:
+        record = await async_generate_timelapse(
+            hass,
+            coordinator,
+            plant_id=msg.get("plant_id") or None,
+            environment_id=msg.get("environment_id") or None,
+            stage=msg.get("stage") or None,
+            start_date=msg.get("start_date") or None,
+            end_date=msg.get("end_date") or None,
+            output_format=msg.get("output_format", "auto"),
+            fps=float(msg.get("fps", 4.0)),
+            max_width=int(msg.get("max_width", 720)),
+            show_overlay=bool(msg.get("show_overlay", True)),
+            include_environment_photos=bool(
+                msg.get("include_environment_photos", False)
+            ),
+            title=msg.get("title") or None,
+        )
+    except RuntimeError as err:
+        connection.send_error(msg["id"], "encoder_unavailable", str(err))
+        return
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    except Exception as err:  # noqa: BLE001
+        connection.send_error(msg["id"], "generation_failed", str(err))
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "timelapse": record,
+            "capabilities": detect_timelapse_capabilities(),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/timelapses/delete",
+        vol.Required("timelapse_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_delete_timelapse(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a saved timelapse from SQLite and disk."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    filename = await coordinator.db.async_delete_timelapse(msg["timelapse_id"])
+    if filename:
+        await async_remove_timelapse_file(coordinator.media_dir, filename)
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"deleted": filename is not None})
 
 
 # ------------------------------------------------------------------

@@ -17,6 +17,8 @@ from .calculations import (
 from .const import (
     ACTIVE_STAGES,
     CLIMATE_CONTROL_MODES,
+    DEFAULT_TIMELAPSE_FPS,
+    DEFAULT_TIMELAPSE_MAX_WIDTH,
     DOMAIN,
     EVENT_HARVEST_RECORDED,
     EVENT_LOG_CREATED,
@@ -32,6 +34,7 @@ from .const import (
     SERVICE_DOSE_CHANNEL,
     SERVICE_EMERGENCY_STOP,
     SERVICE_FERTIGATE_PLANT,
+    SERVICE_GENERATE_TIMELAPSE,
     SERVICE_LOG_ACTION,
     SERVICE_LOG_EXPENSE,
     SERVICE_MIX_RESERVOIR_BATCH,
@@ -41,9 +44,10 @@ from .const import (
     SERVICE_SET_LIGHT_SCHEDULE,
     SERVICE_SET_STAGE,
     SERVICE_SYNC_CONTROLLER,
+    TIMELAPSE_FORMATS,
 )
 from .coordinator import IGroCoordinator
-from .http_api import async_capture_camera_photo
+from .http_api import async_capture_camera_photo, async_generate_timelapse
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -641,6 +645,37 @@ async def async_register_services(hass: HomeAssistant) -> None:
         )
         await coordinator.async_request_refresh()
 
+    async def handle_generate_timelapse(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        plant_ref = call.data.get("plant")
+        env_ref = call.data.get("environment")
+        plant_id = _resolve_plant_id(coordinator, plant_ref) if plant_ref else None
+        env_id = _resolve_environment_id(coordinator, env_ref) if env_ref else None
+        if not plant_id and not env_id:
+            raise HomeAssistantError(
+                "Provide 'plant' or 'environment' to generate a timelapse"
+            )
+        try:
+            await async_generate_timelapse(
+                hass,
+                coordinator,
+                plant_id=plant_id,
+                environment_id=env_id,
+                stage=call.data.get("stage"),
+                start_date=call.data.get("start_date"),
+                end_date=call.data.get("end_date"),
+                output_format=call.data.get("output_format", "auto"),
+                fps=float(call.data.get("fps", DEFAULT_TIMELAPSE_FPS)),
+                max_width=int(call.data.get("max_width", DEFAULT_TIMELAPSE_MAX_WIDTH)),
+                show_overlay=bool(call.data.get("show_overlay", True)),
+                include_environment_photos=bool(
+                    call.data.get("include_environment_photos", False)
+                ),
+                title=call.data.get("title"),
+            )
+        except (ValueError, RuntimeError) as err:
+            raise HomeAssistantError(str(err)) from err
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_FERTIGATE_PLANT,
@@ -765,6 +800,33 @@ async def async_register_services(hass: HomeAssistant) -> None:
         ),
     )
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GENERATE_TIMELAPSE,
+        handle_generate_timelapse,
+        schema=vol.Schema(
+            {
+                vol.Optional("plant"): cv.string,
+                vol.Optional("environment"): cv.string,
+                vol.Optional("stage"): vol.In(GROW_STAGES),
+                vol.Optional("start_date"): cv.string,
+                vol.Optional("end_date"): cv.string,
+                vol.Optional("output_format", default="auto"): vol.In(
+                    ["auto", *TIMELAPSE_FORMATS]
+                ),
+                vol.Optional("fps", default=DEFAULT_TIMELAPSE_FPS): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.5, max=30.0)
+                ),
+                vol.Optional("max_width", default=DEFAULT_TIMELAPSE_MAX_WIDTH): vol.All(
+                    vol.Coerce(int), vol.Range(min=240, max=1920)
+                ),
+                vol.Optional("show_overlay", default=True): cv.boolean,
+                vol.Optional("include_environment_photos", default=False): cv.boolean,
+                vol.Optional("title"): cv.string,
+            }
+        ),
+    )
+
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
     """Unregister iGro services on unload."""
@@ -786,6 +848,7 @@ async def async_unregister_services(hass: HomeAssistant) -> None:
         SERVICE_LOG_EXPENSE,
         SERVICE_SET_CLIMATE_MODE,
         SERVICE_SYNC_CONTROLLER,
+        SERVICE_GENERATE_TIMELAPSE,
     ):
         if hass.services.has_service(DOMAIN, svc):
             hass.services.async_remove(DOMAIN, svc)

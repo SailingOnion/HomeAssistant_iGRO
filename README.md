@@ -1,10 +1,10 @@
 # 🌱 iGro — Plant Grow Cycle Manager for Home Assistant
 
-**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light automation, energy/cost tracking, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
+**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light & DLI/PPFD automation, closed-loop climate / ESPHome MIMO control, energy/cost tracking, timelapse generator, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, PPFD/DLI tracking, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, daily camera auto-snapshots & timelapse export, and high-frequency fertigation & peristaltic reservoir dosing.
 
 ---
 
-## ✨ Features (`v1.4.0`)
+## ✨ Features (`v1.5.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -17,7 +17,7 @@
 - **Multi-Plant Selection Mode**: Toggle `☑️ Select` in the Plants view to bulk-log watering, feeding, training, defoliation, or flushes, bulk-transition stages (immediate, backdated, or scheduled ahead), or bulk-move plants between tents.
 - **Whole-Tent Quick Actions**: Run **📓 Batch Log** or **🔄 Flip Stage** for every active plant in a tent directly from any Environment card.
 - **Smart Volume Splitting**: Optional **"Split total volume evenly across N plants"** toggle automatically divides a mixed reservoir/bucket volume per plant and rescales nutrient totals cleanly.
-- Native HA batch automation services (`igro.batch_log_action` and `igro.batch_set_stage`) accepting plant names/IDs or a target environment.
+- Native HA automation services (`igro.log_action` and `igro.set_stage`) accept a single plant, a `plants` list, or a whole `environment_id` for zero-friction batch automations.
 
 ### 📈 Charts & Analytics (Zero-Dependency SVG)
 - **Plant Detail `📈 Charts` Sub-Tab**: Interactive hover-tooltip SVG graphs with configurable time windows (`14D`, `30D`, `90D`, `All`) and dashed vertical **Stage Boundary Markers** (`Veg → Flower`, etc.):
@@ -108,9 +108,12 @@
 - Dedicated **Curing & Burping Log** per harvest tracking jar humidity, temperature, and burp checks.
 - Group runs into named **Grow Cycles**, search/filter/sort past harvests in the **🏆 Archive** tab, and export complete plant grow reports in **Markdown (`.md`)** or **JSON (`.json`)**.
 
-### 📷 Photo Journal & Camera Integration
-- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser.
-- **One-click camera capture** from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.) — manually or on a daily automation schedule.
+### 📷 Photo Journal, Camera Integration & 🎬 Timelapse Generator
+- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser — live Temp/RH/VPD is automatically stamped onto new photos.
+- **One-click camera capture & Built-In Daily Auto-Snapshots**: Snap manually from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.), or enable **Daily Lights-On Auto-Snapshots** per Environment (configurable lights-on offset or fixed time, with lights-on guard) or per Plant — zero manual YAML required.
+- **On-Demand Timelapse Video / GIF / WebP Generator**: Compile any plant's or tent's photo journal into an animated **GIF**, **Animated WebP**, or **MP4 (H.264)** video directly inside Home Assistant (`🎬 Create Timelapse` in the Gallery or Plant Photos tab, or via `igro.generate_timelapse`).
+- Filter frames by **stage** and **date range**, customize **FPS** & **resolution width**, optionally burn a translucent **Day # · Stage · Date · VPD** overlay bar onto each frame, and preview or download saved timelapses right in the Gallery.
+- Gracefully detects **Pillow** and **FFmpeg** availability at runtime so iGro keeps zero extra pip requirements.
 - Filter gallery by plant or grow stage, set cover photos, and inspect in a full-screen lightbox.
 
 ### 💾 SQLite Persistence (Zero Extra Dependencies)
@@ -171,11 +174,10 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 ## 🛠️ Services & Events
 
 ### Services
-- `igro.log_action` — Record or schedule a Grow Journal entry (with optional Nutrient Preset auto-scaling)
-- `igro.batch_log_action` — Bulk-log an action across multiple plants or a whole environment (with optional volume splitting)
-- `igro.set_stage` / `igro.advance_stage` — Move a plant's growth stage (now, backdated, or scheduled ahead)
-- `igro.batch_set_stage` — Flip multiple plants or an entire tent to a target growth stage (immediate, backdated, or scheduled)
+- `igro.log_action` — Record or schedule a Grow Journal entry for one plant, a list of plants, or a whole environment (with optional Nutrient Preset auto-scaling & water volume splitting)
+- `igro.set_stage` / `igro.advance_stage` — Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
 - `igro.capture_photo` — Capture a snapshot from a Home Assistant camera into the Photo Journal
+- `igro.generate_timelapse` — Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
 - `igro.create_plant` — Create a new plant programmatically
 - `igro.record_harvest` — Record wet/dry/trim weights, rating, keeper status, and tasting notes
 - `igro.create_reminder` / `igro.complete_reminder` — Schedule or complete recurring/one-time grow reminders
@@ -188,7 +190,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.log_expense` — Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
 
 ### Home Assistant Events
-`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
+`igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_timelapse_generated`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
 
 ---
 
@@ -207,17 +209,25 @@ action:
       message: "{{ trigger.event.data.title }}"
 ```
 
-### Daily Timelapse Photo from Tent Camera
+### Weekly Automated Timelapse Export (or On-Demand via UI)
+*(Tip: Daily lights-on camera snapshots can be enabled directly in any Environment or Plant modal — no YAML automation needed!)*
 ```yaml
-alias: "iGro - Daily Noon Tent Photo"
+alias: "iGro - Weekly Flowering Timelapse"
 trigger:
   - platform: time
-    at: "12:00:00"
+    at: "20:00:00"
+condition:
+  - condition: time
+    weekday:
+      - sun
 action:
-  - service: igro.capture_photo
+  - service: igro.generate_timelapse
     data:
       plant: "Northern Lights #1"
-      caption: "Daily noon check-in"
+      stage: flowering
+      output_format: auto
+      fps: 6
+      show_overlay: true
 ```
 
 ### Alert When VPD Leaves Optimal Range
@@ -253,5 +263,5 @@ action:
 
 ---
 
-## 🗺️ Upcoming Roadmap
-- **Timelapse Video/GIF Generator (#3)**: Export MP4/GIF timelapses directly from your plant Photo Journal.
+## 🗺️ Roadmap & Feedback
+All initial v1.x roadmap features are now shipped in **`v1.5.0`**! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).

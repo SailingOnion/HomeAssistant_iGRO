@@ -18,11 +18,12 @@ import {
   TRAINING_METHODS,
   escapeHtml,
   formatDateTime,
+  formatFileSize,
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.4.0";
-import { renderLineChartSvg } from "./charts.js?v=1.4.0";
+} from "./api.js?v=1.5.0";
+import { renderLineChartSvg } from "./charts.js?v=1.5.0";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -184,6 +185,23 @@ export function renderPlantModal(plant, state, haEntities) {
                 <select class="select" name="camera_entity_id">
                   ${entityOptionsHtml(haEntities.cameras, plant?.camera_entity_id, "Inherit from environment")}
                 </select>
+              </div>
+              <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">📸 Daily Auto-Snapshot (Timelapse Helper)</div>
+              <div class="form-field full">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="auto_snapshot_enabled" ${plant?.auto_snapshot_enabled ? "checked" : ""} />
+                  <span>Automatically snap a daily camera photo for this plant (no YAML needed)</span>
+                </label>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Daily Capture Time</label>
+                <input class="input" type="time" name="auto_snapshot_time" value="${escapeHtml(plant?.auto_snapshot_time || "12:00")}" />
+              </div>
+              <div class="form-field" style="justify-content:flex-end;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-top:20px;">
+                  <input type="checkbox" name="auto_snapshot_only_lights_on" ${plant?.auto_snapshot_only_lights_on !== false ? "checked" : ""} />
+                  <span>Only capture while lights are ON</span>
+                </label>
               </div>
               <div class="form-field full">
                 <label class="form-label">Notes</label>
@@ -359,6 +377,40 @@ export function renderEnvironmentModal(env, state, haEntities) {
                 <label class="form-label">Max DLI Target (mol/m²/d)</label>
                 <input class="input" type="number" step="1" min="0" max="100" name="target_dli_max" placeholder="Auto (stage)" value="${env?.target_dli_max ?? ""}" />
               </div>
+
+              <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">📸 Daily Lights-On Camera Snapshot (Timelapse Helper)</div>
+              <div class="form-field full">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="auto_snapshot_enabled" ${env?.auto_snapshot_enabled ? "checked" : ""} />
+                  <span>Schedule an automatic daily tent camera snapshot (no manual YAML automation required)</span>
+                </label>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Snapshot Timing Mode</label>
+                <select class="select" name="auto_snapshot_mode">
+                  <option value="lights_on_offset" ${(env?.auto_snapshot_mode || "lights_on_offset") === "lights_on_offset" ? "selected" : ""}>After Lights-On (Offset)</option>
+                  <option value="fixed_time" ${env?.auto_snapshot_mode === "fixed_time" ? "selected" : ""}>Fixed Local Time</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lights-On Offset (min)</label>
+                <input class="input" type="number" step="5" min="0" max="720" name="auto_snapshot_offset_min" value="${env?.auto_snapshot_offset_min ?? 30}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Fixed Daily Time (if Fixed mode)</label>
+                <input class="input" type="time" name="auto_snapshot_time" value="${escapeHtml(env?.auto_snapshot_time || "12:00")}" />
+              </div>
+              <div class="form-field" style="justify-content:flex-end;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-top:20px;">
+                  <input type="checkbox" name="auto_snapshot_only_lights_on" ${env?.auto_snapshot_only_lights_on !== false ? "checked" : ""} />
+                  <span>Only capture while lights are ON</span>
+                </label>
+              </div>
+              ${
+                env?.last_auto_snapshot_date
+                  ? `<div class="form-field full" style="font-size:11px;color:var(--igro-text-muted);">Last auto-snapshot captured: <strong>${escapeHtml(env.last_auto_snapshot_date)}</strong></div>`
+                  : ""
+              }
 
               <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">⚡ Energy, Power &amp; Electricity Cost Tracking</div>
 
@@ -3325,6 +3377,172 @@ export function renderClimateControlModal(data, state, haEntities) {
         <div class="modal-footer">
           <button type="button" class="btn" data-close-modal="1">Close</button>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTimelapseModal(defaults = {}, state = {}) {
+  const plants = state.plants || [];
+  const envs = state.environments || [];
+  const caps = defaults.capabilities || state.meta?.timelapse_capabilities || {};
+  const supported = caps.supported_formats || [];
+  const hasAnyEncoder = supported.length > 0;
+  const targetType = defaults.target_type || (defaults.environment_id && !defaults.plant_id ? "environment" : "plant");
+  const selectedPlantId = defaults.plant_id || (targetType === "plant" ? plants[0]?.id || "" : "");
+  const selectedEnvId = defaults.environment_id || (targetType === "environment" ? envs[0]?.id || "" : "");
+  const selectedStage = defaults.stage || "";
+  const selectedFmt = defaults.output_format || "auto";
+  const fps = defaults.fps ?? 4;
+  const maxWidth = defaults.max_width ?? 720;
+  const showOverlay = defaults.show_overlay !== false;
+  const includeEnvPhotos = Boolean(defaults.include_environment_photos);
+  const generating = Boolean(defaults.generating);
+  const result = defaults.result || null;
+  const errorMsg = defaults.error || "";
+
+  const fmtOption = (fmt, label) => {
+    const ok = fmt === "auto" ? hasAnyEncoder : supported.includes(fmt);
+    const suffix = ok ? "" : " (unavailable — install encoder)";
+    return `<option value="${fmt}" ${selectedFmt === fmt ? "selected" : ""} ${ok ? "" : "disabled"}>${label}${suffix}</option>`;
+  };
+
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:640px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">🎬 Generate Grow Timelapse</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="timelapse-form">
+          <div class="modal-body">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;">
+              <span style="font-weight:700;">Encoders:</span>
+              <span class="badge ${caps.pillow_available ? "badge-ok" : "badge-muted"}">${caps.pillow_available ? "✅ Pillow (GIF/WebP + Overlays)" : "⚠️ Pillow not found"}</span>
+              <span class="badge ${caps.ffmpeg_available ? "badge-ok" : "badge-muted"}">${caps.ffmpeg_available ? "✅ FFmpeg (MP4 / H.264)" : "ℹ️ FFmpeg not found (MP4 disabled)"}</span>
+            </div>
+
+            ${
+              !hasAnyEncoder
+                ? `<div class="badge badge-danger" style="padding:10px;white-space:normal;line-height:1.4;">⚠️ Neither Pillow nor FFmpeg is available in this Home Assistant environment. Install Pillow or FFmpeg to enable timelapse generation.</div>`
+                : ""
+            }
+
+            ${
+              errorMsg
+                ? `<div class="badge badge-danger" style="padding:10px;white-space:normal;line-height:1.4;">⚠️ ${escapeHtml(errorMsg)}</div>`
+                : ""
+            }
+
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">Source Target</label>
+                <select class="select" name="target_type" id="tl-target-type">
+                  <option value="plant" ${targetType === "plant" ? "selected" : ""}>🪴 Single Plant</option>
+                  <option value="environment" ${targetType === "environment" ? "selected" : ""}>⛺ Whole Environment / Tent</option>
+                </select>
+              </div>
+              <div class="form-field" id="tl-plant-field" style="${targetType === "plant" ? "" : "display:none;"}">
+                <label class="form-label">Plant *</label>
+                <select class="select" name="plant_id">
+                  ${plants.length ? plants.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selectedPlantId ? "selected" : ""}>${escapeHtml(p.name)} (${p.photo_count || 0} photos)</option>`).join("") : `<option value="">No plants yet</option>`}
+                </select>
+              </div>
+              <div class="form-field" id="tl-env-field" style="${targetType === "environment" ? "" : "display:none;"}">
+                <label class="form-label">Environment *</label>
+                <select class="select" name="environment_id">
+                  ${envs.length ? envs.map((e) => `<option value="${escapeHtml(e.id)}" ${e.id === selectedEnvId ? "selected" : ""}>${escapeHtml(e.name)}</option>`).join("") : `<option value="">No environments yet</option>`}
+                </select>
+              </div>
+
+              <div class="form-field">
+                <label class="form-label">Stage Filter</label>
+                <select class="select" name="stage">
+                  <option value="">All Stages</option>
+                  ${Object.entries(STAGE_META).map(([k, v]) => `<option value="${k}" ${selectedStage === k ? "selected" : ""}>${v.icon} ${v.label}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Output Format</label>
+                <select class="select" name="output_format">
+                  ${fmtOption("auto", `Auto (${(caps.recommended_format || "gif").toUpperCase()})`)}
+                  ${fmtOption("gif", "Animated GIF (.gif)")}
+                  ${fmtOption("webp", "Animated WebP (.webp)")}
+                  ${fmtOption("mp4", "MP4 Video (.mp4 — H.264)")}
+                </select>
+              </div>
+
+              <div class="form-field">
+                <label class="form-label">Start Date (optional)</label>
+                <input class="input" type="date" name="start_date" value="${escapeHtml(defaults.start_date || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">End Date (optional)</label>
+                <input class="input" type="date" name="end_date" value="${escapeHtml(defaults.end_date || "")}" />
+              </div>
+
+              <div class="form-field">
+                <label class="form-label">Frame Rate (FPS)</label>
+                <input class="input" type="number" step="0.5" min="0.5" max="30" name="fps" value="${fps}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Max Resolution Width</label>
+                <select class="select" name="max_width">
+                  <option value="480" ${Number(maxWidth) === 480 ? "selected" : ""}>480 px (Compact / Fast GIF)</option>
+                  <option value="720" ${Number(maxWidth) === 720 ? "selected" : ""}>720 px (HD Balanced)</option>
+                  <option value="1080" ${Number(maxWidth) === 1080 ? "selected" : ""}>1080 px (Full HD)</option>
+                </select>
+              </div>
+
+              <div class="form-field full">
+                <label class="form-label">Custom Title (optional)</label>
+                <input class="input" name="title" placeholder="Auto-generated from plant &amp; stage" value="${escapeHtml(defaults.title || "")}" />
+              </div>
+
+              <div class="form-field full" style="display:flex;flex-direction:column;gap:6px;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" name="show_overlay" ${showOverlay ? "checked" : ""} ${caps.overlay_available === false ? "disabled" : ""} />
+                  <span>Burn Day #, Stage, Date &amp; VPD overlay bar onto each frame</span>
+                </label>
+                <label id="tl-include-env-wrap" style="display:${targetType === "plant" ? "inline-flex" : "none"};align-items:center;gap:8px;font-size:12px;color:var(--igro-text-muted);cursor:pointer;">
+                  <input type="checkbox" name="include_environment_photos" ${includeEnvPhotos ? "checked" : ""} />
+                  <span>Also include untagged tent camera snapshots from this plant's environment</span>
+                </label>
+              </div>
+            </div>
+
+            ${
+              result
+                ? `
+                  <div style="margin-top:8px;padding:12px;border-radius:12px;background:var(--igro-surface-2);border:1px solid var(--igro-border);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                      <strong>✨ ${escapeHtml(result.title)}</strong>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <span class="badge badge-ok">${escapeHtml((result.output_format || "").toUpperCase())}</span>
+                        <span class="badge badge-muted">${result.frame_count} frames · ${result.fps} FPS</span>
+                        <span class="badge badge-muted">${formatFileSize(result.file_size_bytes)}</span>
+                      </div>
+                    </div>
+                    ${
+                      result.output_format === "mp4"
+                        ? `<video src="${escapeHtml(result.url)}" controls loop autoplay muted playsinline style="width:100%;max-height:360px;border-radius:8px;background:#000;"></video>`
+                        : `<img src="${escapeHtml(result.url)}" alt="${escapeHtml(result.title)}" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#0f172a;" />`
+                    }
+                    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+                      <a class="btn btn-primary btn-sm" href="${escapeHtml(result.download_url || result.url)}" download style="text-decoration:none;">⬇️ Download ${escapeHtml((result.output_format || "file").toUpperCase())}</a>
+                    </div>
+                  </div>
+                `
+                : ""
+            }
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Close</button>
+            <button type="submit" class="btn btn-primary" ${generating || !hasAnyEncoder ? "disabled" : ""}>
+              ${generating ? "⏳ Rendering Timelapse..." : result ? "🔄 Re-Generate Timelapse" : "🎬 Generate Timelapse"}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   `;

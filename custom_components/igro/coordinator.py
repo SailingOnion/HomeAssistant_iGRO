@@ -59,6 +59,7 @@ from .const import (
     EVENT_REMINDER_DUE,
     EVENT_STAGE_CHANGED,
     SIGNAL_ENTITIES_CHANGED,
+    STAGE_LABELS,
     VPD_STATUS_HIGH,
     VPD_STATUS_LOW,
 )
@@ -69,6 +70,7 @@ from .fertigation import (
     compute_next_fertigation_time,
     evaluate_probe_sanity,
 )
+from .timelapse import evaluate_auto_snapshot_due
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +78,16 @@ _LOGGER = logging.getLogger(__name__)
 def photo_url(photo_id: str, access_token: str) -> str:
     """Build authenticated/tokenized URL for a stored photo."""
     return f"/api/{DOMAIN}/photos/{photo_id}?token={access_token}"
+
+
+def timelapse_url(timelapse_id: str, access_token: str) -> str:
+    """Build tokenized inline URL for a generated timelapse."""
+    return f"/api/{DOMAIN}/timelapses/{timelapse_id}?token={access_token}"
+
+
+def timelapse_download_url(timelapse_id: str, access_token: str) -> str:
+    """Build tokenized attachment download URL for a generated timelapse."""
+    return f"/api/{DOMAIN}/timelapses/{timelapse_id}?token={access_token}&download=1"
 
 
 class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -104,6 +116,57 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsub_state_listener: CALLBACK_TYPE | None = None
         self._thermal_cutoff_active: dict[str, bool] = {}
         self._last_light_dispatch: dict[str, tuple[str, float]] = {}
+        self._auto_snapshot_inflight: set[str] = set()
+
+    async def _async_run_auto_snapshot(
+        self,
+        *,
+        target_type: str,
+        target_id: str,
+        camera_entity_id: str,
+        today_date: str,
+        plant_id: str | None = None,
+        environment_id: str | None = None,
+        stage: str | None = None,
+        caption: str | None = None,
+    ) -> None:
+        """Capture a scheduled daily camera snapshot in the background."""
+        key = f"{target_type}:{target_id}:{today_date}"
+        if key in self._auto_snapshot_inflight:
+            return
+        self._auto_snapshot_inflight.add(key)
+        try:
+            await self.db.async_mark_auto_snapshot_date(
+                target_type, target_id, today_date
+            )
+            from .http_api import async_capture_camera_photo
+
+            await async_capture_camera_photo(
+                self.hass,
+                self,
+                camera_entity_id,
+                plant_id=plant_id,
+                environment_id=environment_id,
+                stage=stage,
+                caption=caption,
+                source="auto_camera",
+            )
+            _LOGGER.info(
+                "iGro: captured daily auto-snapshot for %s %s via %s",
+                target_type,
+                target_id,
+                camera_entity_id,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "iGro: daily auto-snapshot failed for %s %s (%s): %s",
+                target_type,
+                target_id,
+                camera_entity_id,
+                err,
+            )
+        finally:
+            self._auto_snapshot_inflight.discard(key)
 
     def clear_light_dispatch_throttle(self, env_id: str) -> None:
         """Allow immediate HA light switch dispatch on next refresh."""
@@ -387,6 +450,12 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "effective_camera_entity_id": (
                     p.get("camera_entity_id")
                     or env_camera_map.get(p.get("environment_id") or "")
+                ),
+                "auto_snapshot_enabled": bool(p.get("auto_snapshot_enabled")),
+                "auto_snapshot_only_lights_on": (
+                    bool(p.get("auto_snapshot_only_lights_on"))
+                    if p.get("auto_snapshot_only_lights_on") is not None
+                    else True
                 ),
                 "soil_moisture": soil_val,
                 "soil_moisture_unit": soil_unit or "%",
@@ -720,11 +789,26 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if dli_alert:
                 alerts_count += 1
             today_dli_snap = today_dli_by_env.get(eid) or {}
+            env_auto_snap_eval = evaluate_auto_snapshot_due(
+                env_eff,
+                now_local,
+                light_eval=light_eval,
+                light_state=light_state_live,
+                has_camera=bool(env_eff.get("camera_entity_id")),
+                is_environment=True,
+            )
 
             envs_map[eid] = {
                 **env_eff,
                 "light_schedule_enabled": bool(env_eff.get("light_schedule_enabled")),
                 "light_auto_stage_flip": bool(env_eff.get("light_auto_stage_flip")),
+                "auto_snapshot_enabled": bool(env_eff.get("auto_snapshot_enabled")),
+                "auto_snapshot_only_lights_on": (
+                    bool(env_eff.get("auto_snapshot_only_lights_on"))
+                    if env_eff.get("auto_snapshot_only_lights_on") is not None
+                    else True
+                ),
+                "auto_snapshot_status": env_auto_snap_eval,
                 "light_schedule_state": light_eval,
                 "ppfd": ppfd_val,
                 "ppfd_raw": raw_light_val,
@@ -794,6 +878,56 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 envs_map[eid]["esphome_status"] = self.climate.read_esphome_telemetry(
                     envs_map[eid]
                 )
+            if env_auto_snap_eval.get("due") and env_eff.get("camera_entity_id"):
+                sole_plant = (
+                    active_env_plants[0] if len(active_env_plants) == 1 else None
+                )
+                self.hass.async_create_task(
+                    self._async_run_auto_snapshot(
+                        target_type="environment",
+                        target_id=eid,
+                        camera_entity_id=env_eff["camera_entity_id"],
+                        today_date=today_local_str,
+                        plant_id=sole_plant["id"] if sole_plant else None,
+                        environment_id=eid,
+                        stage=sole_plant.get("stage") if sole_plant else None,
+                        caption=f"Daily snapshot · {env_eff['name']} ({today_local_str})",
+                    )
+                )
+
+        # Plant-level daily auto-snapshot checks (Issue #3)
+        for pid, p_obj in plants_map.items():
+            eff_cam = p_obj.get("effective_camera_entity_id")
+            p_env = envs_map.get(p_obj.get("environment_id") or "")
+            p_snap_eval = evaluate_auto_snapshot_due(
+                p_obj,
+                now_local,
+                light_eval=p_env.get("light_schedule_state") if p_env else None,
+                light_state=p_env.get("light_state") if p_env else None,
+                has_camera=bool(eff_cam),
+                is_environment=False,
+            )
+            p_obj["auto_snapshot_status"] = p_snap_eval
+            if (
+                p_snap_eval.get("due")
+                and eff_cam
+                and p_obj.get("stage") in ACTIVE_STAGES
+            ):
+                st_label = STAGE_LABELS.get(
+                    p_obj.get("stage") or "", p_obj.get("stage") or ""
+                )
+                self.hass.async_create_task(
+                    self._async_run_auto_snapshot(
+                        target_type="plant",
+                        target_id=pid,
+                        camera_entity_id=eff_cam,
+                        today_date=today_local_str,
+                        plant_id=pid,
+                        environment_id=p_obj.get("environment_id"),
+                        stage=p_obj.get("stage"),
+                        caption=f"Daily snapshot · Day {p_obj.get('total_days') or 1} ({st_label})",
+                    )
+                )
 
         # Attach photo URLs to recent_photos
         recent_photos = [
@@ -808,6 +942,23 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "environment_name": env_name_map.get(ph.get("environment_id") or ""),
             }
             for ph in snapshot["recent_photos"]
+        ]
+
+        # Attach URLs to saved timelapses
+        timelapses = [
+            {
+                **tl,
+                "show_overlay": bool(tl.get("show_overlay", 1)),
+                "url": timelapse_url(tl["id"], tl["access_token"]),
+                "download_url": timelapse_download_url(tl["id"], tl["access_token"]),
+                "plant_name": (
+                    plants_map[tl["plant_id"]]["name"]
+                    if tl.get("plant_id") in plants_map
+                    else None
+                ),
+                "environment_name": env_name_map.get(tl.get("environment_id") or ""),
+            }
+            for tl in snapshot.get("timelapses", [])
         ]
 
         # Enrich recent_logs & planned_logs with plant & environment names
@@ -1347,6 +1498,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "planned_logs": planned_logs,
             "scheduled_stage_changes": scheduled_stage_changes,
             "recent_photos": recent_photos,
+            "timelapses": timelapses,
             "nutrient_presets": nutrient_presets,
             "grow_cycles": enriched_cycles,
             "harvests": enriched_harvests,
@@ -1371,6 +1523,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "alerts_count": alerts_count,
                 "total_logs": snapshot["totals"]["logs"],
                 "total_photos": snapshot["totals"]["photos"],
+                "total_timelapses": len(timelapses),
                 "total_harvests": len(enriched_harvests),
                 "total_dry_yield_g": total_dry_yield_g,
                 "avg_dry_yield_g": avg_dry_yield_g,

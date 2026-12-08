@@ -37,7 +37,7 @@ from .const import (
     STAGE_GERMINATION,
 )
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 def utc_now_iso() -> str:
@@ -201,6 +201,12 @@ class IGroDatabase:
                     exhaust_entity_id TEXT,
                     humidifier_entity_id TEXT,
                     camera_entity_id TEXT,
+                    auto_snapshot_enabled INTEGER NOT NULL DEFAULT 0,
+                    auto_snapshot_mode TEXT NOT NULL DEFAULT 'lights_on_offset',
+                    auto_snapshot_offset_min INTEGER NOT NULL DEFAULT 30,
+                    auto_snapshot_time TEXT NOT NULL DEFAULT '12:00',
+                    auto_snapshot_only_lights_on INTEGER NOT NULL DEFAULT 1,
+                    last_auto_snapshot_date TEXT,
                     leaf_temp_offset_c REAL NOT NULL DEFAULT -2.0,
                     target_temp_min_c REAL,
                     target_temp_max_c REAL,
@@ -228,6 +234,10 @@ class IGroDatabase:
                     stage_started_at TEXT NOT NULL,
                     soil_moisture_entity_id TEXT,
                     camera_entity_id TEXT,
+                    auto_snapshot_enabled INTEGER NOT NULL DEFAULT 0,
+                    auto_snapshot_time TEXT NOT NULL DEFAULT '12:00',
+                    auto_snapshot_only_lights_on INTEGER NOT NULL DEFAULT 1,
+                    last_auto_snapshot_date TEXT,
                     cover_photo_id TEXT,
                     expected_flower_days INTEGER,
                     notes TEXT,
@@ -297,6 +307,9 @@ class IGroDatabase:
                     access_token TEXT NOT NULL,
                     caption TEXT,
                     source TEXT NOT NULL DEFAULT 'upload',
+                    temp_c REAL,
+                    humidity REAL,
+                    vpd_kpa REAL,
                     taken_at TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (plant_id) REFERENCES plants(id) ON DELETE CASCADE,
@@ -689,6 +702,30 @@ class IGroDatabase:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_dli_snaps_env_date ON dli_snapshots(environment_id, snapshot_date DESC);
+
+                CREATE TABLE IF NOT EXISTS timelapses (
+                    id TEXT PRIMARY KEY,
+                    plant_id TEXT REFERENCES plants(id) ON DELETE CASCADE,
+                    environment_id TEXT REFERENCES environments(id) ON DELETE SET NULL,
+                    title TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    output_format TEXT NOT NULL,
+                    access_token TEXT NOT NULL,
+                    frame_count INTEGER NOT NULL DEFAULT 0,
+                    fps REAL NOT NULL DEFAULT 4.0,
+                    width INTEGER,
+                    height INTEGER,
+                    file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                    stage_filter TEXT,
+                    start_date TEXT,
+                    end_date TEXT,
+                    show_overlay INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_timelapses_created ON timelapses(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_timelapses_plant ON timelapses(plant_id, created_at DESC);
                 """
             )
             # Safe additive migrations for pre-v6 databases
@@ -801,6 +838,12 @@ class IGroDatabase:
                 ("dli_today_mol", "REAL NOT NULL DEFAULT 0.0"),
                 ("dli_today_date", "TEXT"),
                 ("last_ppfd_sample_at", "TEXT"),
+                ("auto_snapshot_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("auto_snapshot_mode", "TEXT NOT NULL DEFAULT 'lights_on_offset'"),
+                ("auto_snapshot_offset_min", "INTEGER NOT NULL DEFAULT 30"),
+                ("auto_snapshot_time", "TEXT NOT NULL DEFAULT '12:00'"),
+                ("auto_snapshot_only_lights_on", "INTEGER NOT NULL DEFAULT 1"),
+                ("last_auto_snapshot_date", "TEXT"),
             ):
                 if col_name not in env_cols:
                     conn.execute(
@@ -827,6 +870,25 @@ class IGroDatabase:
                 conn.execute("ALTER TABLE plants ADD COLUMN rooting_days INTEGER")
             if "clone_rooted" not in plant_cols:
                 conn.execute("ALTER TABLE plants ADD COLUMN clone_rooted INTEGER")
+            for p_col, p_def in (
+                ("auto_snapshot_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("auto_snapshot_time", "TEXT NOT NULL DEFAULT '12:00'"),
+                ("auto_snapshot_only_lights_on", "INTEGER NOT NULL DEFAULT 1"),
+                ("last_auto_snapshot_date", "TEXT"),
+            ):
+                if p_col not in plant_cols:
+                    conn.execute(f"ALTER TABLE plants ADD COLUMN {p_col} {p_def}")
+
+            photo_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()
+            }
+            for ph_col, ph_def in (
+                ("temp_c", "REAL"),
+                ("humidity", "REAL"),
+                ("vpd_kpa", "REAL"),
+            ):
+                if ph_col not in photo_cols:
+                    conn.execute(f"ALTER TABLE photos ADD COLUMN {ph_col} {ph_def}")
 
             seed_cols = {
                 r["name"]
@@ -884,6 +946,12 @@ class IGroDatabase:
                 dict(r)
                 for r in conn.execute(
                     "SELECT * FROM dli_snapshots ORDER BY snapshot_date DESC LIMIT 180"
+                ).fetchall()
+            ]
+            timelapses = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM timelapses ORDER BY created_at DESC LIMIT 100"
                 ).fetchall()
             ]
             plants = [
@@ -1201,6 +1269,7 @@ class IGroDatabase:
                 "energy_snapshots": energy_snapshots,
                 "grow_expenses": grow_expenses,
                 "dli_snapshots": dli_snapshots,
+                "timelapses": timelapses,
                 "totals": {
                     "logs": total_logs,
                     "photos": total_photos,
@@ -1371,6 +1440,33 @@ class IGroDatabase:
             "exhaust_entity_id": data.get("exhaust_entity_id") or None,
             "humidifier_entity_id": data.get("humidifier_entity_id") or None,
             "camera_entity_id": data.get("camera_entity_id") or None,
+            "auto_snapshot_enabled": 1 if data.get("auto_snapshot_enabled") else 0,
+            "auto_snapshot_mode": (
+                data.get("auto_snapshot_mode")
+                if data.get("auto_snapshot_mode") in ("lights_on_offset", "fixed_time")
+                else "lights_on_offset"
+            ),
+            "auto_snapshot_offset_min": max(
+                0,
+                min(
+                    720,
+                    int(
+                        data.get("auto_snapshot_offset_min")
+                        if data.get("auto_snapshot_offset_min") not in (None, "")
+                        else 30
+                    ),
+                ),
+            ),
+            "auto_snapshot_time": format_hhmm(
+                *parse_hhmm(data.get("auto_snapshot_time"), (12, 0))
+            ),
+            "auto_snapshot_only_lights_on": (
+                1
+                if data.get("auto_snapshot_only_lights_on") is None
+                or data.get("auto_snapshot_only_lights_on")
+                else 0
+            ),
+            "last_auto_snapshot_date": data.get("last_auto_snapshot_date") or None,
             "leaf_temp_offset_c": (
                 float(data["leaf_temp_offset_c"])
                 if data.get("leaf_temp_offset_c") is not None
@@ -1456,6 +1552,12 @@ class IGroDatabase:
             "exhaust_entity_id",
             "humidifier_entity_id",
             "camera_entity_id",
+            "auto_snapshot_enabled",
+            "auto_snapshot_mode",
+            "auto_snapshot_offset_min",
+            "auto_snapshot_time",
+            "auto_snapshot_only_lights_on",
+            "last_auto_snapshot_date",
             "leaf_temp_offset_c",
             "target_temp_min_c",
             "target_temp_max_c",
@@ -1480,9 +1582,29 @@ class IGroDatabase:
                 updates.pop("env_type")
             if "leaf_temp_offset_c" in updates and updates["leaf_temp_offset_c"] is None:
                 updates["leaf_temp_offset_c"] = DEFAULT_LEAF_TEMP_OFFSET_C
-            for boolf in ("light_schedule_enabled", "light_auto_stage_flip"):
+            for boolf in (
+                "light_schedule_enabled",
+                "light_auto_stage_flip",
+                "auto_snapshot_enabled",
+                "auto_snapshot_only_lights_on",
+            ):
                 if boolf in updates:
                     updates[boolf] = 1 if updates[boolf] else 0
+            if "auto_snapshot_mode" in updates:
+                if updates["auto_snapshot_mode"] not in ("lights_on_offset", "fixed_time"):
+                    updates["auto_snapshot_mode"] = "lights_on_offset"
+            if "auto_snapshot_offset_min" in updates:
+                v = updates["auto_snapshot_offset_min"]
+                updates["auto_snapshot_offset_min"] = max(
+                    0, min(720, int(v) if v not in (None, "") else 30)
+                )
+            if "auto_snapshot_time" in updates:
+                if updates["auto_snapshot_time"]:
+                    updates["auto_snapshot_time"] = format_hhmm(
+                        *parse_hhmm(updates["auto_snapshot_time"], (12, 0))
+                    )
+                else:
+                    updates["auto_snapshot_time"] = "12:00"
             if "light_high_temp_cutoff_c" in updates:
                 val = updates["light_high_temp_cutoff_c"]
                 updates["light_high_temp_cutoff_c"] = (
@@ -1760,6 +1882,17 @@ class IGroDatabase:
             "stage_started_at": stage_started_at,
             "soil_moisture_entity_id": data.get("soil_moisture_entity_id") or None,
             "camera_entity_id": data.get("camera_entity_id") or None,
+            "auto_snapshot_enabled": 1 if data.get("auto_snapshot_enabled") else 0,
+            "auto_snapshot_time": format_hhmm(
+                *parse_hhmm(data.get("auto_snapshot_time"), (12, 0))
+            ),
+            "auto_snapshot_only_lights_on": (
+                1
+                if data.get("auto_snapshot_only_lights_on") is None
+                or data.get("auto_snapshot_only_lights_on")
+                else 0
+            ),
+            "last_auto_snapshot_date": data.get("last_auto_snapshot_date") or None,
             "cover_photo_id": data.get("cover_photo_id") or None,
             "expected_flower_days": data.get("expected_flower_days"),
             "notes": data.get("notes") or None,
@@ -1822,6 +1955,10 @@ class IGroDatabase:
             "stage_started_at",
             "soil_moisture_entity_id",
             "camera_entity_id",
+            "auto_snapshot_enabled",
+            "auto_snapshot_time",
+            "auto_snapshot_only_lights_on",
+            "last_auto_snapshot_date",
             "cover_photo_id",
             "expected_flower_days",
             "notes",
@@ -1849,6 +1986,16 @@ class IGroDatabase:
                     updates.pop(non_null)
             if "is_mother" in updates:
                 updates["is_mother"] = 1 if updates["is_mother"] else 0
+            for p_boolf in ("auto_snapshot_enabled", "auto_snapshot_only_lights_on"):
+                if p_boolf in updates:
+                    updates[p_boolf] = 1 if updates[p_boolf] else 0
+            if "auto_snapshot_time" in updates:
+                if updates["auto_snapshot_time"]:
+                    updates["auto_snapshot_time"] = format_hhmm(
+                        *parse_hhmm(updates["auto_snapshot_time"], (12, 0))
+                    )
+                else:
+                    updates["auto_snapshot_time"] = "12:00"
             if "clone_rooted" in updates:
                 updates["clone_rooted"] = (
                     (1 if updates["clone_rooted"] else 0)
@@ -2481,6 +2628,21 @@ class IGroDatabase:
                 "access_token": access_token,
                 "caption": data.get("caption") or None,
                 "source": data.get("source") or "upload",
+                "temp_c": (
+                    float(data["temp_c"])
+                    if data.get("temp_c") not in (None, "")
+                    else None
+                ),
+                "humidity": (
+                    float(data["humidity"])
+                    if data.get("humidity") not in (None, "")
+                    else None
+                ),
+                "vpd_kpa": (
+                    float(data["vpd_kpa"])
+                    if data.get("vpd_kpa") not in (None, "")
+                    else None
+                ),
                 "taken_at": data.get("taken_at") or now,
                 "created_at": now,
             }
@@ -5390,3 +5552,137 @@ class IGroDatabase:
                 "SELECT * FROM environments WHERE id = ?", (env_id,)
             ).fetchone()
             return _deserialize_environment(updated)
+
+    # ------------------------------------------------------------------
+    # Timelapses & Auto-Snapshot tracking (Issue #3)
+    # ------------------------------------------------------------------
+    async def async_mark_auto_snapshot_date(
+        self, target_type: str, target_id: str, date_str: str
+    ) -> None:
+        """Record that a daily auto-snapshot ran on date_str for an env or plant."""
+        await self._run(
+            self._mark_auto_snapshot_date_sync, target_type, target_id, date_str
+        )
+
+    def _mark_auto_snapshot_date_sync(
+        self, target_type: str, target_id: str, date_str: str
+    ) -> None:
+        table = "environments" if target_type == "environment" else "plants"
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE {table} SET last_auto_snapshot_date = ?, updated_at = ? WHERE id = ?",
+                (date_str, now, target_id),
+            )
+
+    async def async_create_timelapse(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Persist metadata for a generated timelapse file."""
+        return await self._run(self._create_timelapse_sync, data)
+
+    def _create_timelapse_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        tl_id = data.get("id") or uuid.uuid4().hex[:12]
+        now = utc_now_iso()
+        access_token = data.get("access_token") or secrets.token_urlsafe(24)
+        record = {
+            "id": tl_id,
+            "plant_id": data.get("plant_id") or None,
+            "environment_id": data.get("environment_id") or None,
+            "title": (data.get("title") or "Grow Timelapse").strip(),
+            "filename": data["filename"],
+            "mime_type": data.get("mime_type") or "image/gif",
+            "output_format": (data.get("output_format") or "gif").lower(),
+            "access_token": access_token,
+            "frame_count": int(data.get("frame_count") or 0),
+            "fps": float(data.get("fps") or 4.0),
+            "width": int(data["width"]) if data.get("width") is not None else None,
+            "height": int(data["height"]) if data.get("height") is not None else None,
+            "file_size_bytes": int(data.get("file_size_bytes") or 0),
+            "stage_filter": data.get("stage_filter") or None,
+            "start_date": data.get("start_date") or None,
+            "end_date": data.get("end_date") or None,
+            "show_overlay": 1 if data.get("show_overlay", True) else 0,
+            "created_at": now,
+        }
+        cols = ", ".join(record.keys())
+        placeholders = ", ".join(["?"] * len(record))
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO timelapses ({cols}) VALUES ({placeholders})",
+                list(record.values()),
+            )
+        return {**record, "show_overlay": bool(record["show_overlay"])}
+
+    async def async_get_timelapse(self, timelapse_id: str) -> dict[str, Any] | None:
+        """Fetch timelapse metadata by ID."""
+        return await self._run(self._get_timelapse_sync, timelapse_id)
+
+    def _get_timelapse_sync(self, timelapse_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM timelapses WHERE id = ?", (timelapse_id,)
+            ).fetchone()
+            if not row:
+                return None
+            rec = dict(row)
+            rec["show_overlay"] = bool(rec.get("show_overlay", 1))
+            return rec
+
+    async def async_list_timelapses(
+        self,
+        *,
+        plant_id: str | None = None,
+        environment_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List saved timelapses with optional plant/environment filters."""
+        return await self._run(
+            self._list_timelapses_sync, plant_id, environment_id, limit
+        )
+
+    def _list_timelapses_sync(
+        self,
+        plant_id: str | None,
+        environment_id: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if plant_id:
+            clauses.append("plant_id = ?")
+            params.append(plant_id)
+        if environment_id:
+            clauses.append("environment_id = ?")
+            params.append(environment_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(limit, 200)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM timelapses
+                {where}
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                rec = dict(r)
+                rec["show_overlay"] = bool(rec.get("show_overlay", 1))
+                out.append(rec)
+            return out
+
+    async def async_delete_timelapse(self, timelapse_id: str) -> str | None:
+        """Delete a timelapse record and return its filename for disk cleanup."""
+        return await self._run(self._delete_timelapse_sync, timelapse_id)
+
+    def _delete_timelapse_sync(self, timelapse_id: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT filename FROM timelapses WHERE id = ?", (timelapse_id,)
+            ).fetchone()
+            if not row:
+                return None
+            filename = row["filename"]
+            conn.execute("DELETE FROM timelapses WHERE id = ?", (timelapse_id,))
+            return filename

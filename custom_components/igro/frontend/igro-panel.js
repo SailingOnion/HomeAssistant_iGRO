@@ -20,20 +20,21 @@ import {
   escapeHtml,
   formatDate,
   formatDateTime,
+  formatFileSize,
   formatRelative,
   formatTemp,
   fromLocalDatetimeInput,
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.4.0";
+} from "./api.js?v=1.5.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.4.0";
+} from "./charts.js?v=1.5.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -69,8 +70,9 @@ import {
   renderStageHistoryModal,
   renderStageModal,
   renderTakeClonesModal,
-} from "./modals.js?v=1.4.0";
-import { PANEL_STYLES } from "./styles.js?v=1.4.0";
+  renderTimelapseModal,
+} from "./modals.js?v=1.5.0";
+import { PANEL_STYLES } from "./styles.js?v=1.5.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -116,6 +118,7 @@ class IGroPanel extends HTMLElement {
       planned_logs: [],
       scheduled_stage_changes: [],
       recent_photos: [],
+      timelapses: [],
       nutrient_presets: [],
       grow_cycles: [],
       harvests: [],
@@ -500,6 +503,8 @@ class IGroPanel extends HTMLElement {
         modalHtml = renderTakeClonesModal(this._modal.data, this._state);
       } else if (this._modal.type === "expense") {
         modalHtml = renderExpenseModal(this._modal.data, this._state);
+      } else if (this._modal.type === "timelapse") {
+        modalHtml = renderTimelapseModal(this._modal.data || {}, this._state);
       } else if (this._modal.type === "confirm") {
         modalHtml = renderConfirmModal(this._modal.data);
       }
@@ -780,9 +785,35 @@ class IGroPanel extends HTMLElement {
     } else if (this._plantSubTab === "charts") {
       subHtml = this._renderPlantCharts(plant);
     } else if (this._plantSubTab === "photos") {
-      subHtml = this._plantPhotos.length
-        ? `<div class="photo-grid">${this._plantPhotos.map((ph) => this._renderPhotoCard(ph)).join("")}</div>`
-        : `<div class="empty-state"><p>No photos yet. Upload one or capture directly from your tent camera!</p></div>`;
+      const plantTimelapses = (this._state.timelapses || []).filter(
+        (tl) => tl.plant_id === plant.id
+      );
+      subHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--igro-text-muted);">
+            <span>${this._plantPhotos.length} photo(s)</span>
+            ${
+              plant.auto_snapshot_enabled
+                ? `<span class="badge badge-ok">📸 Daily Snap @ ${escapeHtml(plant.auto_snapshot_time || "12:00")}</span>`
+                : ""
+            }
+          </div>
+          <button class="btn btn-sm btn-primary" id="btn-plant-timelapse">🎬 Create Timelapse</button>
+        </div>
+        ${
+          plantTimelapses.length
+            ? `<div style="margin-bottom:14px;">
+                <div style="font-size:13px;font-weight:700;margin-bottom:8px;">🎬 Saved Timelapses (${plantTimelapses.length})</div>
+                <div class="photo-grid">${plantTimelapses.map((tl) => this._renderTimelapseCard(tl)).join("")}</div>
+              </div>`
+            : ""
+        }
+        ${
+          this._plantPhotos.length
+            ? `<div class="photo-grid">${this._plantPhotos.map((ph) => this._renderPhotoCard(ph)).join("")}</div>`
+            : `<div class="empty-state"><p>No photos yet. Upload one or capture directly from your tent camera!</p></div>`
+        }
+      `;
     } else if (this._plantSubTab === "history") {
       const hist = plant.stage_history || [];
       subHtml = `
@@ -1470,6 +1501,14 @@ class IGroPanel extends HTMLElement {
               : ""
           }
           ${
+            env.auto_snapshot_enabled && env.camera_entity_id
+              ? `<div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;">
+                  <span class="badge badge-ok">📸 Daily Auto-Snap @ ${escapeHtml(env.auto_snapshot_status?.target_time || env.auto_snapshot_time || "12:00")}</span>
+                  ${env.last_auto_snapshot_date ? `<span style="color:var(--igro-text-muted);">Last: ${escapeHtml(env.last_auto_snapshot_date)}</span>` : ""}
+                </div>`
+              : ""
+          }
+          ${
             (env.total_plant_count ?? 0) > 0
               ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--igro-border);display:flex;gap:8px;flex-wrap:wrap;">
                   <button class="btn btn-sm btn-primary" data-env-batch-log="${escapeHtml(env.id)}">💧 Batch Log (${env.plant_count || env.total_plant_count})</button>
@@ -1753,12 +1792,43 @@ class IGroPanel extends HTMLElement {
     `;
   }
 
+  _renderTimelapseCard(tl) {
+    const isVideo = tl.output_format === "mp4";
+    return `
+      <div class="photo-card" style="cursor:default;">
+        ${
+          isVideo
+            ? `<video class="photo-thumb" src="${escapeHtml(tl.url)}" controls loop muted playsinline style="object-fit:cover;background:#000;"></video>`
+            : `<img class="photo-thumb" src="${escapeHtml(tl.url)}" alt="${escapeHtml(tl.title)}" loading="lazy" />`
+        }
+        <div class="photo-meta">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tl.title)}</strong>
+            <span class="badge badge-ok">${escapeHtml((tl.output_format || "gif").toUpperCase())}</span>
+          </div>
+          <div style="color:var(--igro-text-muted);margin-top:4px;font-size:11px;">
+            ${tl.frame_count || 0} frames · ${tl.fps || 4} FPS · ${formatFileSize(tl.file_size_bytes)} · ${formatDate(tl.created_at)}
+          </div>
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <a class="btn btn-sm btn-primary" href="${escapeHtml(tl.download_url || tl.url)}" download style="text-decoration:none;flex:1;justify-content:center;">⬇️ Download</a>
+            <button type="button" class="btn btn-sm btn-danger" data-delete-timelapse="${escapeHtml(tl.id)}" title="Delete timelapse">🗑</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   _renderGallery() {
     const f = this._filters;
+    const allTimelapses = this._state.timelapses || [];
+    const visibleTimelapses = f.photoPlant
+      ? allTimelapses.filter((tl) => tl.plant_id === f.photoPlant)
+      : allTimelapses;
     return `
       <div class="section-header" style="margin-top:0;">
         <h2 class="section-title">📷 Photo Journal (${this._galleryPhotos.length})</h2>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="btn-create-timelapse">🎬 Create Timelapse</button>
           <button class="btn" id="btn-snap-photo">🎥 Snap Camera</button>
           <button class="btn btn-primary" id="btn-upload-photo">⬆️ Upload Photo</button>
         </div>
@@ -1773,6 +1843,16 @@ class IGroPanel extends HTMLElement {
           ${Object.entries(STAGE_META).map(([k, v]) => `<option value="${k}" ${f.photoStage === k ? "selected" : ""}>${v.label}</option>`).join("")}
         </select>
       </div>
+      ${
+        visibleTimelapses.length
+          ? `<div style="margin-bottom:18px;">
+              <div class="section-header" style="margin-top:0;margin-bottom:10px;">
+                <h3 class="section-title" style="font-size:15px;">🎬 Generated Timelapses (${visibleTimelapses.length})</h3>
+              </div>
+              <div class="photo-grid">${visibleTimelapses.map((tl) => this._renderTimelapseCard(tl)).join("")}</div>
+            </div>`
+          : ""
+      }
       ${
         this._galleryPhotos.length
           ? `<div class="photo-grid">${this._galleryPhotos.map((ph) => this._renderPhotoCard(ph)).join("")}</div>`
@@ -3159,6 +3239,18 @@ class IGroPanel extends HTMLElement {
       this._render();
     });
 
+    root.getElementById("btn-plant-timelapse")?.addEventListener("click", () => {
+      this._modal = {
+        type: "timelapse",
+        data: {
+          target_type: "plant",
+          plant_id: this._selectedPlantId || "",
+          capabilities: this._state.meta?.timelapse_capabilities || {},
+        },
+      };
+      this._render();
+    });
+
     root.getElementById("btn-plant-snap-cam")?.addEventListener("click", async () => {
       const plant = (this._state.plants || []).find((p) => p.id === this._selectedPlantId);
       if (!plant?.effective_camera_entity_id) return;
@@ -3318,6 +3410,38 @@ class IGroPanel extends HTMLElement {
     });
 
     // Gallery buttons & photo click
+    root.getElementById("btn-create-timelapse")?.addEventListener("click", () => {
+      this._modal = {
+        type: "timelapse",
+        data: {
+          target_type: "plant",
+          plant_id: this._filters.photoPlant || (this._state.plants || [])[0]?.id || "",
+          stage: this._filters.photoStage || "",
+          capabilities: this._state.meta?.timelapse_capabilities || {},
+        },
+      };
+      this._render();
+    });
+
+    root.querySelectorAll("[data-delete-timelapse]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const tlId = btn.dataset.deleteTimelapse;
+        const tl = (this._state.timelapses || []).find((x) => x.id === tlId);
+        if (!tl) return;
+        this._openConfirm({
+          title: "🗑 Delete Timelapse",
+          message: `Delete "${tl.title}" (${(tl.output_format || "").toUpperCase()})?`,
+          confirmLabel: "Delete Timelapse",
+          onConfirm: async () => {
+            await this._api.deleteTimelapse(tl.id);
+            await this._refreshState();
+            this._showToast(`Deleted "${tl.title}"`);
+          },
+        });
+      });
+    });
+
     root.getElementById("btn-upload-photo")?.addEventListener("click", async () => {
       await this._refreshHaEntities();
       this._modal = { type: "photo", data: { mode: "upload", plant_id: this._filters.photoPlant || "" } };
@@ -4319,6 +4443,8 @@ class IGroPanel extends HTMLElement {
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
       data.is_mother = fd.get("is_mother") !== null;
+      data.auto_snapshot_enabled = fd.get("auto_snapshot_enabled") !== null;
+      data.auto_snapshot_only_lights_on = fd.get("auto_snapshot_only_lights_on") !== null;
       if (data.clone_rooted === "1") {
         data.clone_rooted = true;
       } else if (data.clone_rooted === "0") {
@@ -4390,11 +4516,14 @@ class IGroPanel extends HTMLElement {
       const data = Object.fromEntries(fd.entries());
       data.light_schedule_enabled = fd.get("light_schedule_enabled") !== null;
       data.light_auto_stage_flip = fd.get("light_auto_stage_flip") !== null;
+      data.auto_snapshot_enabled = fd.get("auto_snapshot_enabled") !== null;
+      data.auto_snapshot_only_lights_on = fd.get("auto_snapshot_only_lights_on") !== null;
       data.power_entity_ids = fd.getAll("power_entity_ids").filter(Boolean);
       data.energy_entity_ids = fd.getAll("energy_entity_ids").filter(Boolean);
       const numFields = [
         "light_wattage",
         "light_high_temp_cutoff_c",
+        "auto_snapshot_offset_min",
         "lux_to_ppfd_factor",
         "target_dli_min",
         "target_dli_max",
@@ -4444,6 +4573,74 @@ class IGroPanel extends HTMLElement {
           },
         });
       });
+    });
+
+    // Timelapse modal target switch & submit (Issue #3)
+    root.getElementById("tl-target-type")?.addEventListener("change", (e) => {
+      const mode = e.target.value;
+      const pField = root.getElementById("tl-plant-field");
+      const eField = root.getElementById("tl-env-field");
+      const incWrap = root.getElementById("tl-include-env-wrap");
+      if (pField) pField.style.display = mode === "plant" ? "" : "none";
+      if (eField) eField.style.display = mode === "environment" ? "" : "none";
+      if (incWrap) incWrap.style.display = mode === "plant" ? "inline-flex" : "none";
+    });
+
+    root.getElementById("timelapse-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const targetType = fd.get("target_type") || "plant";
+      const payload = {
+        plant_id: targetType === "plant" ? (fd.get("plant_id") || null) : null,
+        environment_id: targetType === "environment" ? (fd.get("environment_id") || null) : null,
+        stage: fd.get("stage") || null,
+        start_date: fd.get("start_date") || null,
+        end_date: fd.get("end_date") || null,
+        output_format: fd.get("output_format") || "auto",
+        fps: parseFloat(fd.get("fps") || "4") || 4,
+        max_width: parseInt(fd.get("max_width") || "720", 10) || 720,
+        show_overlay: fd.get("show_overlay") !== null,
+        include_environment_photos:
+          targetType === "plant" && fd.get("include_environment_photos") !== null,
+        title: (fd.get("title") || "").trim() || null,
+      };
+      this._modal = {
+        type: "timelapse",
+        data: {
+          ...this._modal.data,
+          ...payload,
+          target_type: targetType,
+          generating: true,
+          error: "",
+        },
+      };
+      this._render();
+      try {
+        const res = await this._api.generateTimelapse(payload);
+        await this._refreshState();
+        this._modal = {
+          type: "timelapse",
+          data: {
+            ...this._modal.data,
+            generating: false,
+            error: "",
+            capabilities: res.capabilities || this._state.meta?.timelapse_capabilities || {},
+            result: res.timelapse || null,
+          },
+        };
+        this._render();
+        this._showToast("🎬 Timelapse generated!");
+      } catch (err) {
+        this._modal = {
+          type: "timelapse",
+          data: {
+            ...this._modal.data,
+            generating: false,
+            error: err.message || String(err),
+          },
+        };
+        this._render();
+      }
     });
 
     // Grow Expense form submit (Issue #12)
