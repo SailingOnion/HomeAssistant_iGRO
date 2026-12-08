@@ -214,7 +214,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                         "status": created.get("status"),
                     },
                 )
-            await coordinator.async_request_refresh()
+            await coordinator.async_refresh()
             return
 
         created = await coordinator.db.async_create_log(payload)
@@ -227,7 +227,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 "status": created.get("status"),
             },
         )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_set_stage(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -252,7 +252,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                     auto_apply=call.data.get("auto_apply", True),
                     notes=call.data.get("notes"),
                 )
-            await coordinator.async_request_refresh()
+            await coordinator.async_refresh()
             return
         updated = await coordinator.db.async_batch_set_plant_stage(
             target_ids, stage, notes=call.data.get("notes"), changed_at=changed_at
@@ -261,7 +261,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             hass.bus.async_fire(
                 EVENT_STAGE_CHANGED, {"plant_id": item["id"], "stage": stage}
             )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_advance_stage(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -280,7 +280,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         hass.bus.async_fire(
             EVENT_STAGE_CHANGED, {"plant_id": plant_id, "stage": next_stage}
         )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_capture_photo(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -327,7 +327,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 "wet_weight_g": harvest.get("wet_weight_g"),
             },
         )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_create_reminder(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -336,7 +336,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         if plant_ref:
             data["plant_id"] = _resolve_plant_id(coordinator, plant_ref)
         await coordinator.db.async_create_reminder(data)
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_complete_reminder(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -348,7 +348,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 f"Reminder '{call.data['reminder_id']}' not found"
             )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     hass.services.async_register(
         DOMAIN,
@@ -574,7 +574,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                     payload[field] = call.data[field]
         await coordinator.db.async_set_light_schedule(env_id, payload)
         coordinator.clear_light_dispatch_throttle(env_id)
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_override_light(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -621,7 +621,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 "notes": call.data.get("notes"),
             }
         )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_set_climate_mode(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -630,7 +630,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             env_id, {"climate_control_mode": call.data["mode"]}
         )
         coordinator.climate.clear_state(env_id)
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_sync_controller(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
@@ -643,7 +643,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         await coordinator.climate.async_sync_esphome_mimo(
             env, cs, force=bool(call.data.get("force", True))
         )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
 
     async def handle_generate_timelapse(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)

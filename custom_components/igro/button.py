@@ -51,7 +51,7 @@ class IGroQuickWaterButton(IGroPlantEntity, ButtonEntity):
                 "log_type": LOG_TYPE_WATER,
             },
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroCapturePhotoButton(IGroPlantEntity, ButtonEntity):
@@ -134,7 +134,7 @@ class IGroSyncEsphomeControllerButton(IGroEnvironmentEntity, ButtonEntity):
         cs = env.get("climate_state") or {}
         self.coordinator.climate.clear_state(self._env_id)
         await self.coordinator.climate.async_sync_esphome_mimo(env, cs, force=True)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 async def async_setup_entry(

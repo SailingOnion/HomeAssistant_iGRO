@@ -479,7 +479,7 @@ class IGroFertigationController:
             EVENT_FERTIGATION_EMERGENCY_STOP,
             {"reason": reason, "stopped_entities": sorted(stopped_entities)},
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
         return {"stopped": True, "reason": reason, "stopped_entities": sorted(stopped_entities)}
 
     async def async_run_fertigation_shot(
@@ -550,7 +550,7 @@ class IGroFertigationController:
                 if leak_detected:
                     await self.async_emergency_stop(block_reason or "Leak detected")
                 else:
-                    await self.coordinator.async_request_refresh()
+                    await self.coordinator.async_refresh()
                 return {"event": event, "blocked": True, "reason": block_reason}
 
             # Optional ESPHome hardware watchdog sync
@@ -650,7 +650,7 @@ class IGroFertigationController:
                     "reservoir_id": sched.get("reservoir_id"),
                 },
             )
-            await self.coordinator.async_request_refresh()
+            await self.coordinator.async_refresh()
             return {"event": event, "created_log": created_log, "blocked": False}
 
     async def _actuate_dosing_channel(
@@ -737,7 +737,7 @@ class IGroFertigationController:
                     "end_ec": res.get("ec"),
                 }
             )
-            await self.coordinator.async_request_refresh()
+            await self.coordinator.async_refresh()
             return {"run": run}
 
     async def async_run_batch_mix(
@@ -796,7 +796,7 @@ class IGroFertigationController:
                     EVENT_DOSING_SAFETY_ABORT,
                     {"reservoir_id": reservoir_id, "reason": reason},
                 )
-                await self.coordinator.async_request_refresh()
+                await self.coordinator.async_refresh()
                 raise ValueError(reason)
 
             await self.coordinator.db.async_update_reservoir(
@@ -845,7 +845,7 @@ class IGroFertigationController:
                     EVENT_DOSING_SAFETY_ABORT,
                     {"reservoir_id": reservoir_id, "reason": str(err)},
                 )
-                await self.coordinator.async_request_refresh()
+                await self.coordinator.async_refresh()
                 raise
             finally:
                 if circ_eid:
@@ -882,7 +882,7 @@ class IGroFertigationController:
                     "total_ml": round(total_dosed, 2),
                 },
             )
-            await self.coordinator.async_request_refresh()
+            await self.coordinator.async_refresh()
             return {"run": run, "plan": plan}
 
     async def async_run_auto_trim(self, reservoir_id: str) -> dict[str, Any]:
@@ -910,7 +910,7 @@ class IGroFertigationController:
                 EVENT_DOSING_SAFETY_ABORT,
                 {"reservoir_id": reservoir_id, "reason": str(err)},
             )
-            await self.coordinator.async_request_refresh()
+            await self.coordinator.async_refresh()
             raise
 
         if action is None:

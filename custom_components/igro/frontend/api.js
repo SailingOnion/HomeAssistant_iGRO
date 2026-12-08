@@ -155,6 +155,21 @@ export function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+const OPTION_LABEL_OVERRIDES = {
+  dwc: "DWC",
+  ph_down: "pH down",
+  ph_up: "pH up",
+};
+
+export function formatOptionLabel(raw) {
+  if (raw === null || raw === undefined) return "";
+  const key = String(raw).trim().toLowerCase();
+  if (!key) return "";
+  if (OPTION_LABEL_OVERRIDES[key]) return OPTION_LABEL_OVERRIDES[key];
+  const text = key.replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function formatFileSize(bytes) {
   const n = Number(bytes || 0);
   if (!Number.isFinite(n) || n <= 0) return "0 B";
@@ -277,6 +292,15 @@ export class IGroApi {
 
   async getState() {
     return this.hass.callWS({ type: "igro/get_state" });
+  }
+
+  async subscribeUpdates(onEvent) {
+    if (!this.hass?.connection?.subscribeMessage) {
+      return null;
+    }
+    return this.hass.connection.subscribeMessage(onEvent, {
+      type: "igro/subscribe",
+    });
   }
 
   async listHaEntities() {

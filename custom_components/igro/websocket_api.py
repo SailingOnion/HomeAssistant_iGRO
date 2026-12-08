@@ -68,6 +68,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     """Register all iGro WebSocket commands."""
     commands = [
         ws_get_state,
+        ws_subscribe_updates,
         ws_list_ha_entities,
         ws_create_environment,
         ws_update_environment,
@@ -236,6 +237,33 @@ async def ws_get_state(
             },
         },
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@callback
+def ws_subscribe_updates(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Subscribe to live coordinator update notifications for the iGro panel."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro is not initialized")
+        return
+
+    @callback
+    def _on_update() -> None:
+        connection.send_message(
+            websocket_api.event_message(
+                msg["id"],
+                {"updated_at": datetime.now(UTC).replace(microsecond=0).isoformat()},
+            )
+        )
+
+    unsub = coordinator.async_add_listener(_on_update)
+    connection.subscriptions[msg["id"]] = unsub
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/list_ha_entities"})
@@ -417,7 +445,7 @@ async def ws_sync_controller(
     res = await coordinator.climate.async_sync_esphome_mimo(
         env, cs, force=bool(msg.get("force", True))
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], res)
 
 
@@ -446,7 +474,7 @@ async def ws_set_light_schedule(
         connection.send_error(msg["id"], "not_found", "Environment not found")
         return
     coordinator.clear_light_dispatch_throttle(msg["environment_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"environment": updated})
 
 
@@ -505,7 +533,7 @@ async def ws_reset_environment_energy(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Environment not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"environment": updated})
 
 
@@ -527,7 +555,7 @@ async def ws_create_expense(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_expense(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"expense": created})
 
 
@@ -555,7 +583,7 @@ async def ws_update_expense(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Expense not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"expense": updated})
 
 
@@ -931,7 +959,7 @@ async def ws_create_log(
                     "status": created.get("status"),
                 },
             )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
         connection.send_result(
             msg["id"],
             {
@@ -960,7 +988,7 @@ async def ws_create_log(
             "status": created.get("status"),
         },
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"log": created, "logs": [created], "count": 1})
 
 
@@ -986,7 +1014,7 @@ async def ws_update_log(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Log entry not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"log": updated})
 
 
@@ -1014,7 +1042,7 @@ async def ws_complete_log(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Log entry not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"log": updated})
 
 
@@ -1320,7 +1348,7 @@ async def ws_delete_photo(
     filename = await coordinator.db.async_delete_photo(msg["photo_id"])
     if filename:
         await async_remove_photo_file(coordinator.media_dir, filename)
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": filename is not None})
 
 
@@ -1348,7 +1376,7 @@ async def ws_set_cover_photo(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Plant not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"plant": updated})
 
 
@@ -1508,7 +1536,7 @@ async def ws_delete_timelapse(
     filename = await coordinator.db.async_delete_timelapse(msg["timelapse_id"])
     if filename:
         await async_remove_timelapse_file(coordinator.media_dir, filename)
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": filename is not None})
 
 
@@ -1554,7 +1582,7 @@ async def ws_create_preset(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_nutrient_preset(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"preset": created})
 
 
@@ -1582,7 +1610,7 @@ async def ws_update_preset(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Preset not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"preset": updated})
 
 
@@ -1629,7 +1657,7 @@ async def ws_create_grow_cycle(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_grow_cycle(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"cycle": created})
 
 
@@ -1657,7 +1685,7 @@ async def ws_update_grow_cycle(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Grow cycle not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"cycle": updated})
 
 
@@ -1714,7 +1742,7 @@ async def ws_upsert_harvest(
             "wet_weight_g": harvest.get("wet_weight_g"),
         },
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"harvest": harvest})
 
 
@@ -1762,7 +1790,7 @@ async def ws_add_curing_log(
     if created is None:
         connection.send_error(msg["id"], "not_found", "Harvest not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"curing_log": created})
 
 
@@ -1953,7 +1981,7 @@ async def ws_create_reminder(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_reminder(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"reminder": created})
 
 
@@ -1981,7 +2009,7 @@ async def ws_update_reminder(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Reminder not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"reminder": updated})
 
 
@@ -2020,7 +2048,7 @@ async def ws_complete_reminder(
                 "status": lg.get("status"),
             },
         )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], result)
 
 
@@ -2067,7 +2095,7 @@ async def ws_create_pollen_batch(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_pollen_batch(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"pollen_batch": created})
 
 
@@ -2095,7 +2123,7 @@ async def ws_update_pollen_batch(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Pollen batch not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"pollen_batch": updated})
 
 
@@ -2139,7 +2167,7 @@ async def ws_create_breeding_cross(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_breeding_cross(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"cross": created})
 
 
@@ -2167,7 +2195,7 @@ async def ws_update_breeding_cross(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Breeding cross not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"cross": updated})
 
 
@@ -2195,7 +2223,7 @@ async def ws_harvest_cross_seeds(
     if result is None:
         connection.send_error(msg["id"], "not_found", "Breeding cross not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], result)
 
 
@@ -2239,7 +2267,7 @@ async def ws_create_seed_batch(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_seed_batch(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"seed_batch": created})
 
 
@@ -2267,7 +2295,7 @@ async def ws_update_seed_batch(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Seed pack not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"seed_batch": updated})
 
 
@@ -2365,7 +2393,7 @@ async def ws_create_pheno_hunt(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_pheno_hunt(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"pheno_hunt": created})
 
 
@@ -2393,7 +2421,7 @@ async def ws_update_pheno_hunt(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Pheno hunt not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"pheno_hunt": updated})
 
 
@@ -2441,7 +2469,7 @@ async def ws_upsert_pheno_score(
     score = await coordinator.db.async_upsert_pheno_score(
         msg["pheno_hunt_id"], msg["plant_id"], msg["data"]
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"score": score})
 
 
@@ -2488,7 +2516,7 @@ async def ws_create_reservoir(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_reservoir(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_notify_structure_changed()
     connection.send_result(msg["id"], {"reservoir": created})
 
 
@@ -2516,7 +2544,7 @@ async def ws_update_reservoir(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Reservoir not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"reservoir": updated})
 
 
@@ -2538,7 +2566,7 @@ async def ws_delete_reservoir(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_reservoir(msg["reservoir_id"])
-    await coordinator.async_refresh()
+    await coordinator.async_notify_structure_changed()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2642,7 +2670,7 @@ async def ws_clear_reservoir_lockout(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Reservoir not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"reservoir": updated})
 
 
@@ -2664,7 +2692,7 @@ async def ws_create_dosing_channel(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     created = await coordinator.db.async_create_dosing_channel(msg["data"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"channel": created})
 
 
@@ -2692,7 +2720,7 @@ async def ws_update_dosing_channel(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Dosing channel not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"channel": updated})
 
 
@@ -2787,7 +2815,7 @@ async def ws_refill_channel(
     updated = await coordinator.db.async_update_dosing_channel(
         msg["channel_id"], {"bottle_remaining_ml": target}
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"channel": updated})
 
 
@@ -2812,7 +2840,7 @@ async def ws_upsert_fertigation_schedule(
     sched = await coordinator.db.async_upsert_fertigation_schedule(
         msg["plant_id"], msg["data"]
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"schedule": sched})
 
 

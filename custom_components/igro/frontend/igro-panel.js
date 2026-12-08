@@ -21,20 +21,21 @@ import {
   formatDate,
   formatDateTime,
   formatFileSize,
+  formatOptionLabel,
   formatRelative,
   formatTemp,
   fromLocalDatetimeInput,
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.5.0";
+} from "./api.js?v=1.5.2";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.5.0";
+} from "./charts.js?v=1.5.2";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -71,8 +72,8 @@ import {
   renderStageModal,
   renderTakeClonesModal,
   renderTimelapseModal,
-} from "./modals.js?v=1.5.0";
-import { PANEL_STYLES } from "./styles.js?v=1.5.0";
+} from "./modals.js?v=1.5.2";
+import { PANEL_STYLES } from "./styles.js?v=1.5.2";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -166,6 +167,10 @@ class IGroPanel extends HTMLElement {
     this._toast = null;
     this._toastTimer = null;
     this._pollTimer = null;
+    this._unsubUpdates = null;
+    this._liveRefreshTimer = null;
+    this._refreshInFlight = false;
+    this._refreshQueued = false;
   }
 
   set hass(hass) {
@@ -174,6 +179,7 @@ class IGroPanel extends HTMLElement {
     if (!this._initialized) {
       this._initialized = true;
       this._loadAll();
+      this._startLiveSubscription();
     }
   }
 
@@ -181,6 +187,30 @@ class IGroPanel extends HTMLElement {
     if (this._narrow !== narrow) {
       this._narrow = narrow;
       this._render();
+    }
+  }
+
+  _isEditingField() {
+    const active = this.shadowRoot?.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  }
+
+  async _startLiveSubscription() {
+    if (this._unsubUpdates || !this._api) return;
+    try {
+      this._unsubUpdates = await this._api.subscribeUpdates(() => {
+        if (this._modal || this._isEditingField()) return;
+        clearTimeout(this._liveRefreshTimer);
+        this._liveRefreshTimer = setTimeout(() => {
+          if (!this._modal && !this._isEditingField()) {
+            this._refreshState(true);
+          }
+        }, 250);
+      });
+    } catch (err) {
+      console.warn("iGro: live update subscription unavailable", err);
     }
   }
 
@@ -192,9 +222,12 @@ class IGroPanel extends HTMLElement {
       }
     };
     window.addEventListener("keydown", this._onKeyDown);
+    if (this._initialized && !this._unsubUpdates) {
+      this._startLiveSubscription();
+    }
     this._pollTimer = setInterval(() => {
-      if (this._api && !this._modal) {
-        this._refreshState(false);
+      if (this._api && !this._modal && !this._isEditingField()) {
+        this._refreshState(true);
       }
     }, 30000);
   }
@@ -207,6 +240,18 @@ class IGroPanel extends HTMLElement {
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
+    }
+    if (this._liveRefreshTimer) {
+      clearTimeout(this._liveRefreshTimer);
+      this._liveRefreshTimer = null;
+    }
+    if (typeof this._unsubUpdates === "function") {
+      try {
+        this._unsubUpdates();
+      } catch (_err) {
+        // Ignore teardown errors when connection already closed
+      }
+      this._unsubUpdates = null;
     }
   }
 
@@ -243,6 +288,11 @@ class IGroPanel extends HTMLElement {
 
   async _refreshState(shouldRender = true) {
     if (!this._api) return;
+    if (this._refreshInFlight) {
+      this._refreshQueued = true;
+      return;
+    }
+    this._refreshInFlight = true;
     try {
       this._state = await this._api.getState();
       if (this._tab === "journal") {
@@ -261,6 +311,12 @@ class IGroPanel extends HTMLElement {
       if (shouldRender) this._render();
     } catch (err) {
       this._showToast(`Failed to load iGro data: ${err.message || err}`, true);
+    } finally {
+      this._refreshInFlight = false;
+      if (this._refreshQueued) {
+        this._refreshQueued = false;
+        await this._refreshState(shouldRender);
+      }
     }
   }
 
@@ -680,11 +736,11 @@ class IGroPanel extends HTMLElement {
             </div>
           </div>
           <div class="plant-subtitle">
-            ${escapeHtml([p.strain, p.breeder].filter(Boolean).join(" · ") || (p.plant_type || "Plant"))}
+            ${escapeHtml([p.strain, p.breeder].filter(Boolean).join(" · ") || formatOptionLabel(p.plant_type || "plant"))}
           </div>
           <div class="meta-row">
             ${p.environment_name ? `<span>⛺ ${escapeHtml(p.environment_name)}</span>` : ""}
-            <span>🪨 ${escapeHtml((p.medium || "soil").replace("_", " "))}</span>
+            <span>🪨 ${escapeHtml(formatOptionLabel(p.medium || "soil"))}</span>
             ${p.pot_size ? `<span>🏺 ${escapeHtml(p.pot_size)}</span>` : ""}
           </div>
           <div class="stat-chips">
@@ -1037,12 +1093,12 @@ class IGroPanel extends HTMLElement {
             }
           </div>
           <p style="margin:4px 0 10px;color:var(--igro-text-muted);font-size:14px;">
-            ${escapeHtml([plant.strain, plant.breeder, plant.plant_type].filter(Boolean).join(" · "))}
+            ${escapeHtml([plant.strain, plant.breeder, plant.plant_type ? formatOptionLabel(plant.plant_type) : null].filter(Boolean).join(" · "))}
           </p>
           <div class="meta-row">
             ${plant.environment_name ? `<span>⛺ ${escapeHtml(plant.environment_name)}</span>` : "<span>⛺ Unassigned</span>"}
             ${plant.grow_cycle_name ? `<span>🗓 ${escapeHtml(plant.grow_cycle_name)}</span>` : ""}
-            <span>🪨 ${escapeHtml((plant.medium || "soil").replace("_", " "))}</span>
+            <span>🪨 ${escapeHtml(formatOptionLabel(plant.medium || "soil"))}</span>
             ${plant.pot_size ? `<span>🏺 ${escapeHtml(plant.pot_size)}</span>` : ""}
             <span>📅 Started ${formatDate(plant.started_at)}</span>
           </div>
@@ -1348,7 +1404,7 @@ class IGroPanel extends HTMLElement {
             <div>
               <h3 class="plant-title" style="margin:0;">⛺ ${escapeHtml(env.name)}</h3>
               <div class="plant-subtitle" style="margin:2px 0 0;">
-                ${escapeHtml([(env.env_type || "tent").replace("_", " "), env.dimensions, env.light_schedule ? `☀️ ${env.light_schedule}` : ""].filter(Boolean).join(" · "))}
+                ${escapeHtml([formatOptionLabel(env.env_type || "tent"), env.dimensions, env.light_schedule ? `☀️ ${env.light_schedule}` : ""].filter(Boolean).join(" · "))}
               </div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
@@ -2415,7 +2471,7 @@ class IGroPanel extends HTMLElement {
                         <h3 class="plant-title" style="margin:0;">🌼 ${escapeHtml(pb.name)}</h3>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
                           <span class="badge ${dm.cls}">${dm.icon} ${dm.label}</span>
-                          <span class="badge ${viabCls}">Viability: ${escapeHtml((pb.viability || "high").toUpperCase())}</span>
+                          <span class="badge ${viabCls}">Viability: ${escapeHtml(formatOptionLabel(pb.viability || "high"))}</span>
                         </div>
                       </div>
                       <div style="display:flex;gap:6px;">
@@ -3005,7 +3061,7 @@ class IGroPanel extends HTMLElement {
                 <div class="card-body">
                   <h3 class="plant-title">${escapeHtml(h.plant_name || "Plant")}</h3>
                   <div class="plant-subtitle">
-                    ${escapeHtml([h.strain, h.breeder, h.grow_cycle_name].filter(Boolean).join(" · ") || (h.medium || "soil"))}
+                    ${escapeHtml([h.strain, h.breeder, h.grow_cycle_name].filter(Boolean).join(" · ") || formatOptionLabel(h.medium || "soil"))}
                   </div>
                   <div class="stat-chips">
                     <div class="stat-chip">

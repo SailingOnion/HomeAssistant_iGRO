@@ -198,7 +198,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if updated is None:
             return None
         self.clear_light_dispatch_throttle(env_id)
-        await self.async_request_refresh()
+        await self.async_refresh()
         return updated
 
     async def _async_reconcile_light_schedule(
