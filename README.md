@@ -1,6 +1,6 @@
-# 🌱 iGro — Plant Grow Cycle Manager for Home Assistant
+# 🌱 iGro - Plant Grow Cycle Manager for Home Assistant
 
-**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light & DLI/PPFD automation, closed-loop climate / ESPHome MIMO control, energy/cost tracking, timelapse generator, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, PPFD/DLI tracking, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, daily camera auto-snapshots & timelapse export, and high-frequency fertigation & peristaltic reservoir dosing.
+**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light & DLI/PPFD automation, closed-loop climate / ESPHome MIMO control, energy/cost tracking, timelapse generator, and automated fertigation manager directly into Home Assistant - combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, PPFD/DLI tracking, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, daily camera auto-snapshots & timelapse export, and high-frequency fertigation & peristaltic reservoir dosing.
 
 ---
 
@@ -27,7 +27,7 @@
 - **Environment `📈 History` Modal**: Pulls live Home Assistant recorder history (`24h`, `7d`, `30d`) to chart **Leaf VPD (kPa)**, **Temperature**, and **Relative Humidity** with shaded optimal target bands and time-weighted **`% Time in Optimal VPD`** stats.
 
 ### 🌰 Seedbank / Genetics Vault & Clone Lineage Tree
-- **Seedbank Inventory (`🌰 Vault` Tab)**: Catalog purchased or self-bred seed packs with breeder, seed type (`Feminized`, `Regular`, `Autoflower`, `Fast Version`, `CBD`, `Landrace`), filial generation (`F1`–`F4`, `S1`, `BX1`, etc.), expected flowering days, fridge/storage location, lineage summary, and visual stock gauges (`In Stock` / `Low Stock` / `Empty`).
+- **Seedbank Inventory (`🌰 Vault` Tab)**: Catalog purchased or self-bred seed packs with breeder, seed type (`Feminized`, `Regular`, `Autoflower`, `Fast Version`, `CBD`, `Landrace`), filial generation (`F1`-`F4`, `S1`, `BX1`, etc.), expected flowering days, fridge/storage location, lineage summary, and visual stock gauges (`In Stock` / `Low Stock` / `Empty`).
 - **One-Click `🌱 Pop Seeds`**: Decrements pack stock, updates cumulative **Germination Success Rate %**, and automatically spawns linked Plant cards inheriting strain, breeder, lineage, and expected flower days.
 - **Mother Plants & Multi-Generation Cloning**: Flag keeper plants as `👑 Mother Plants`, take **G1 / G2 / ... Clones** in bulk (`🌿 Take Clones`), and track clone rooting status (`Rooting in Dome` / `Rooted` / `Failed`), **Rooting Strike Rate %**, and **Avg Rooting Days**.
 - **Interactive `🌳 Clone Lineage Tree`**: Visual recursive tree connecting **🌰 Seed Packs → 🪴 Seed Plants / 👑 Mothers → 🌿 G1 → 🌿 G2 Clones** with stage, rooting, dry yield, and keeper badges, plus one-click navigation or fresh cut creation.
@@ -45,12 +45,12 @@
 - Automatically toggles each Environment's linked Home Assistant `switch.*`, `light.*`, or `input_boolean.*` grow light entity according to your local photoperiod schedule.
 - Quick photoperiod presets (**24/0**, **20/4**, **18/6**, **12/12**, **0/24**) plus custom daytime and **midnight-crossing overnight windows** (e.g., `20:00 → 08:00` for off-peak power).
 - **Startup & Power-Loss Reconciliation**: Checks every 30 seconds and on HA state changes so lights recover cleanly after power outages or Home Assistant restarts.
-- **Quick Light Timer & Manual Override Modal (`💡 Lights`)**: View live switch state and countdown to next on/off transition on Environment cards, pause the timer, or force lights ON/OFF temporarily (`30m`, `1h`, `2h`, `Until next transition`, or `Indefinite`) — with a **⚠️ Flowering Dark-Period Warning** during flower dark hours.
+- **Quick Light Timer & Manual Override Modal (`💡 Lights`)**: View live switch state and countdown to next on/off transition on Environment cards, pause the timer, or force lights ON/OFF temporarily (`30m`, `1h`, `2h`, `Until next transition`, or `Indefinite`) - with a **⚠️ Flowering Dark-Period Warning** during flower dark hours.
 - Optional **Stage-Aware Auto-Flip** (`18/6` Veg ↔ `12/12` Flower) and **High-Temp Safety Cutoff (°C)** with `2 °C` hysteresis.
 
-### ☀️ Lighting Intensity — PPFD / PAR & Daily Light Integral (DLI)
+### ☀️ Lighting Intensity - PPFD / PAR & Daily Light Integral (DLI)
 - Bind a Home Assistant **PPFD / PAR (`µmol/m²/s`)** or **Lux / kLux (`lx`)** sensor per Environment with configurable **Lux → PPFD conversion factor** (quick presets for Full-Spectrum LED, Cool LED, HPS, and Sunlight) plus an optional dedicated Light Power (`W`) sensor.
-- **Real-Time Persisted DLI (`mol/m²/day`)**: Integrates PPFD into daily mol/m² persisted across Home Assistant restarts with automatic local-midnight rollover, projected full-day DLI, and stage-aware DLI target bands (`Seedling 12–18`, `Veg 25–40`, `Flower 40–55 mol/m²/d`) or custom overrides.
+- **Real-Time Persisted DLI (`mol/m²/day`)**: Integrates PPFD into daily mol/m² persisted across Home Assistant restarts with automatic local-midnight rollover, projected full-day DLI, and stage-aware DLI target bands (`Seedling 12-18`, `Veg 25-40`, `Flower 40-55 mol/m²/d`) or custom overrides.
 - Native `sensor.<env>_ppfd`, `sensor.<env>_dli`, and `binary_sensor.<env>_dli_alert` entities + live PPFD/DLI progress bar on Environment cards.
 
 ### 🌡️ Closed-Loop Environment Climate Control & 🤖 ESPHome MIMO Sync
@@ -65,7 +65,7 @@
   - See [docs/esphome_mimo.md](docs/esphome_mimo.md) for the full ESPHome entity contract & starter YAML snippet.
 
 ### ⚡ Grow Energy & Cost-Per-Gram Tracking
-- Bind one or more Home Assistant **Power (`W`/`kW`)** and/or **Cumulative Energy (`kWh`/`Wh`)** sensors per Environment — tracks exact cumulative `kWh` deltas (safely handling smart-plug counter resets) with automatic **Riemann wattage-to-kWh integration** fallback if only power sensors are bound.
+- Bind one or more Home Assistant **Power (`W`/`kW`)** and/or **Cumulative Energy (`kWh`/`Wh`)** sensors per Environment - tracks exact cumulative `kWh` deltas (safely handling smart-plug counter resets) with automatic **Riemann wattage-to-kWh integration** fallback if only power sensors are bound.
 - **Fixed & Dynamic Time-of-Use Tariffs**: Configure a fixed electricity rate or bind a live Home Assistant tariff sensor (auto-normalizing `p/kWh` / `c/kWh` rates like Octopus Agile to main currency).
 - **Consumables & Expenses Log**: Track seeds, substrate, nutrients, equipment, and utility costs linked to a Plant, Grow Cycle, or Environment.
 - **Automatic Cost-Per-Gram & Yield Efficiency**: Allocates daily tent energy across active plants by active days and computes **allocated kWh**, **electricity cost**, **consumables cost**, **total grow cost**, **Cost / Gram**, and **g / kWh** on Environment cards, Plant profiles, Harvest Archive cards, Grow Cycles, and exported Markdown/JSON reports.
@@ -87,7 +87,7 @@
 ### 💧 High-Frequency Fertigation & Automated Reservoir Dosing
 - **Managed Nutrient Reservoirs**:
   - Bind live HA sensors & safety hardware: **pH**, **EC**, **Water Temp**, **Water Level (%)**, **Low-Level Float Interlock**, **Leak Detector Kill-Switch**, **RO Top-Off Valve**, **Circulation Pump**, and **Shared Master Feed Pump**.
-  - **Peristaltic Dosing Pump Bank**: Map 4–8+ channels (`switch.*`, ESPHome `number.*` mL, or custom ESPHome service) to *Silica*, *Cal-Mag*, *Base A*, *Base B*, *Bloom/PK*, *Additives*, *pH Down*, and *pH Up* with a **Calibration & Prime Wizard** (`mL/s`) and **bottle level gauges** with low-bottle alerts.
+  - **Peristaltic Dosing Pump Bank**: Map 4-8+ channels (`switch.*`, ESPHome `number.*` mL, or custom ESPHome service) to *Silica*, *Cal-Mag*, *Base A*, *Base B*, *Bloom/PK*, *Additives*, *pH Down*, and *pH Up* with a **Calibration & Prime Wizard** (`mL/s`) and **bottle level gauges** with low-bottle alerts.
   - **Ordered Batch Mixing**: Select any saved Nutrient Preset + target volume (L) to dose channels strictly in chemical mix order (`Silica → Cal-Mag → Base A → Base B → Bloom/PK → Additives`) with circulation pump control and stir delays to prevent nutrient precipitation/lockout.
   - **Closed-Loop Auto-pH & Auto-EC Trimming**: Proportional micro-dosing with mandatory settle delays, probe sanity bounds checks, and strict per-cycle & daily dose caps.
 - **Per-Plant High-Frequency Fertigation**:
@@ -103,14 +103,14 @@
 - **Pheno-Hunt Comparison Matrix**: Group sibling plants into a Pheno Hunt and compare **Vigor**, **Stretch Factor**, **Internode Spacing**, **Resin Density**, **Pest/Mold Resistance**, **Aroma/Terpene Notes**, **Flowering Time**, **Dry Yield**, **Overall Score**, and status (`Evaluating`, `🏆 Keeper`, `🧬 Breeder`, `❌ Cull`) side by side.
 
 ### 🌾 Harvest, Curing & Historical Grow Archive
-- Record **Wet Weight**, **Dry Flower Weight**, **Trim/Larf Weight**, drying days, curing start date, jar RH %, 1–5★ rating, aroma & smoke/effect notes, and **🏆 Keeper Phenotype** flags.
+- Record **Wet Weight**, **Dry Flower Weight**, **Trim/Larf Weight**, drying days, curing start date, jar RH %, 1-5★ rating, aroma & smoke/effect notes, and **🏆 Keeper Phenotype** flags.
 - Automatic **Wet → Dry Retention %**, **Dry Yield (oz)**, **Grams per Watt (g/W)**, and **Curing Days** calculations.
 - Dedicated **Curing & Burping Log** per harvest tracking jar humidity, temperature, and burp checks.
 - Group runs into named **Grow Cycles**, search/filter/sort past harvests in the **🏆 Archive** tab, and export complete plant grow reports in **Markdown (`.md`)** or **JSON (`.json`)**.
 
 ### 📷 Photo Journal, Camera Integration & 🎬 Timelapse Generator
-- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser — live Temp/RH/VPD is automatically stamped onto new photos.
-- **One-click camera capture & Built-In Daily Auto-Snapshots**: Snap manually from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.), or enable **Daily Lights-On Auto-Snapshots** per Environment (configurable lights-on offset or fixed time, with lights-on guard) or per Plant — zero manual YAML required.
+- Upload progress photos (with optional custom backdated timestamp) from your phone or computer via the Home Assistant app/browser - live Temp/RH/VPD is automatically stamped onto new photos.
+- **One-click camera capture & Built-In Daily Auto-Snapshots**: Snap manually from any Home Assistant `camera.*` entity (ESP32-CAM, Reolink, UniFi, Wyze, Frigate, etc.), or enable **Daily Lights-On Auto-Snapshots** per Environment (configurable lights-on offset or fixed time, with lights-on guard) or per Plant - zero manual YAML required.
 - **On-Demand Timelapse Video / GIF / WebP Generator**: Compile any plant's or tent's photo journal into an animated **GIF**, **Animated WebP**, or **MP4 (H.264)** video directly inside Home Assistant (`🎬 Create Timelapse` in the Gallery or Plant Photos tab, or via `igro.generate_timelapse`).
 - Filter frames by **stage** and **date range**, customize **FPS** & **resolution width**, optionally burn a translucent **Day # · Stage · Date · VPD** overlay bar onto each frame, and preview or download saved timelapses right in the Gallery.
 - Gracefully detects **Pillow** and **FFmpeg** availability at runtime so iGro keeps zero extra pip requirements.
@@ -125,7 +125,7 @@
 ## 📦 Installation
 
 ### Option 1: Home Assistant Marketplace (HA 2026.11+, Recommended)
-*(Make sure the GitHub repository is **Public** — Marketplace custom repositories require public repos.)*
+*(Make sure the GitHub repository is **Public** - Marketplace custom repositories require public repos.)*
 1. In Home Assistant, go to **Settings → Marketplace** (accept the community notice if opening for the first time).
 2. Click the three-dot menu (`⋮`) in the top right → **Custom repositories**.
 3. Sign in with GitHub if prompted.
@@ -163,7 +163,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 | **Environment** | `button` | Sync ESPHome Controller |
 | **Plant** | `sensor` | Grow Stage, Total Grow Days, Stage Days, Days Since Watered, Last pH, Last EC, Soil Moisture, Height, Harvest Dry Yield, Next Feed, Daily Fertigation Volume |
 | **Plant** | `select` | Stage, Fertigation Mode (`off` / `scheduled` / `moisture_triggered`) |
-| **Plant** | `number` | Feeds Per Day (`1–24`), Feed Shot Duration (`1–300 s`) |
+| **Plant** | `number` | Feeds Per Day (`1-24`), Feed Shot Duration (`1-300 s`) |
 | **Plant** | `button` | Log Watering, Capture Photo, Manual Pulse Feed |
 | **Reservoir** | `sensor` | pH, EC (`mS/cm`), Water Temperature, Water Level (`%`), Status |
 | **Reservoir** | `binary_sensor` | Safety Interlock (leak, low-level, probe fault, or lockout) |
@@ -174,20 +174,20 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 ## 🛠️ Services & Events
 
 ### Services
-- `igro.log_action` — Record or schedule a Grow Journal entry for one plant, a list of plants, or a whole environment (with optional Nutrient Preset auto-scaling & water volume splitting)
-- `igro.set_stage` / `igro.advance_stage` — Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
-- `igro.capture_photo` — Capture a snapshot from a Home Assistant camera into the Photo Journal
-- `igro.generate_timelapse` — Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
-- `igro.create_plant` — Create a new plant programmatically
-- `igro.record_harvest` — Record wet/dry/trim weights, rating, keeper status, and tasting notes
-- `igro.create_reminder` / `igro.complete_reminder` — Schedule or complete recurring/one-time grow reminders
-- `igro.fertigate_plant` — Trigger a safety-interlocked manual fertigation pulse shot
-- `igro.mix_reservoir_batch` — Execute an ordered dosing batch mix from a saved Nutrient Preset
-- `igro.dose_channel` — Dispense a calibrated mL volume on a single peristaltic channel
-- `igro.emergency_stop` — Immediately shut off all pumps, valves, and dosing relays and pause automated fertigation
-- `igro.set_light_schedule` / `igro.override_light` — Configure automated light on/off schedules or apply timed/manual light overrides
-- `igro.set_climate_mode` / `igro.sync_controller` — Switch closed-loop climate control mode or force-sync active setpoints to an ESPHome MIMO controller
-- `igro.log_expense` — Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
+- `igro.log_action` - Record or schedule a Grow Journal entry for one plant, a list of plants, or a whole environment (with optional Nutrient Preset auto-scaling & water volume splitting)
+- `igro.set_stage` / `igro.advance_stage` - Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
+- `igro.capture_photo` - Capture a snapshot from a Home Assistant camera into the Photo Journal
+- `igro.generate_timelapse` - Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
+- `igro.create_plant` - Create a new plant programmatically
+- `igro.record_harvest` - Record wet/dry/trim weights, rating, keeper status, and tasting notes
+- `igro.create_reminder` / `igro.complete_reminder` - Schedule or complete recurring/one-time grow reminders
+- `igro.fertigate_plant` - Trigger a safety-interlocked manual fertigation pulse shot
+- `igro.mix_reservoir_batch` - Execute an ordered dosing batch mix from a saved Nutrient Preset
+- `igro.dose_channel` - Dispense a calibrated mL volume on a single peristaltic channel
+- `igro.emergency_stop` - Immediately shut off all pumps, valves, and dosing relays and pause automated fertigation
+- `igro.set_light_schedule` / `igro.override_light` - Configure automated light on/off schedules or apply timed/manual light overrides
+- `igro.set_climate_mode` / `igro.sync_controller` - Switch closed-loop climate control mode or force-sync active setpoints to an ESPHome MIMO controller
+- `igro.log_expense` - Record a seeds, substrate, nutrients, or equipment expense for cost-per-gram calculations
 
 ### Home Assistant Events
 `igro_log_created`, `igro_stage_changed`, `igro_photo_added`, `igro_timelapse_generated`, `igro_harvest_recorded`, `igro_reminder_due`, `igro_light_schedule_toggled`, `igro_climate_action`, `igro_esphome_synced`, `igro_fertigation_shot`, `igro_fertigation_emergency_stop`, `igro_dosing_run_completed`, `igro_dosing_safety_abort`.
@@ -210,7 +210,7 @@ action:
 ```
 
 ### Weekly Automated Timelapse Export (or On-Demand via UI)
-*(Tip: Daily lights-on camera snapshots can be enabled directly in any Environment or Plant modal — no YAML automation needed!)*
+*(Tip: Daily lights-on camera snapshots can be enabled directly in any Environment or Plant modal - no YAML automation needed!)*
 ```yaml
 alias: "iGro - Weekly Flowering Timelapse"
 trigger:
