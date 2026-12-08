@@ -1,6 +1,6 @@
 # 🌱 iGro — Plant Grow Cycle Manager for Home Assistant
 
-**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light automation, energy/cost tracking, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, and high-frequency fertigation & peristaltic reservoir dosing.
+**iGro** brings a complete **Grow with Jane**-inspired plant lifecycle, genetics vault, breeding, analytics, light & DLI/PPFD automation, closed-loop climate / ESPHome MIMO control, energy/cost tracking, timelapse generator, and automated fertigation manager directly into Home Assistant — combining a dedicated zero-build sidebar web app with native Home Assistant devices, real-time & historical VPD analytics from your existing sensors, automated light switch timers, PPFD/DLI tracking, power/kWh & cost-per-gram tracking, batch whole-tent actions, reusable nutrient presets, seedbank & clone lineage tracking, harvest & curing archives, HA Calendar & To-Do reminders, breeding/pheno-hunt tracking, daily camera auto-snapshots & timelapse export, and high-frequency fertigation & peristaltic reservoir dosing.
 
 ---
 
@@ -17,7 +17,7 @@
 - **Multi-Plant Selection Mode**: Toggle `☑️ Select` in the Plants view to bulk-log watering, feeding, training, defoliation, or flushes, bulk-transition stages (immediate, backdated, or scheduled ahead), or bulk-move plants between tents.
 - **Whole-Tent Quick Actions**: Run **📓 Batch Log** or **🔄 Flip Stage** for every active plant in a tent directly from any Environment card.
 - **Smart Volume Splitting**: Optional **"Split total volume evenly across N plants"** toggle automatically divides a mixed reservoir/bucket volume per plant and rescales nutrient totals cleanly.
-- Native HA batch automation services (`igro.batch_log_action` and `igro.batch_set_stage`) accepting plant names/IDs or a target environment.
+- Native HA automation services (`igro.log_action` and `igro.set_stage`) accept a single plant, a `plants` list, or a whole `environment_id` for zero-friction batch automations.
 
 ### 📈 Charts & Analytics (Zero-Dependency SVG)
 - **Plant Detail `📈 Charts` Sub-Tab**: Interactive hover-tooltip SVG graphs with configurable time windows (`14D`, `30D`, `90D`, `All`) and dashed vertical **Stage Boundary Markers** (`Veg → Flower`, etc.):
@@ -174,10 +174,8 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 ## 🛠️ Services & Events
 
 ### Services
-- `igro.log_action` — Record or schedule a Grow Journal entry (with optional Nutrient Preset auto-scaling)
-- `igro.batch_log_action` — Bulk-log an action across multiple plants or a whole environment (with optional volume splitting)
-- `igro.set_stage` / `igro.advance_stage` — Move a plant's growth stage (now, backdated, or scheduled ahead)
-- `igro.batch_set_stage` — Flip multiple plants or an entire tent to a target growth stage (immediate, backdated, or scheduled)
+- `igro.log_action` — Record or schedule a Grow Journal entry for one plant, a list of plants, or a whole environment (with optional Nutrient Preset auto-scaling & water volume splitting)
+- `igro.set_stage` / `igro.advance_stage` — Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
 - `igro.capture_photo` — Capture a snapshot from a Home Assistant camera into the Photo Journal
 - `igro.generate_timelapse` — Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
 - `igro.create_plant` — Create a new plant programmatically
@@ -211,17 +209,25 @@ action:
       message: "{{ trigger.event.data.title }}"
 ```
 
-### Daily Timelapse Photo from Tent Camera
+### Weekly Automated Timelapse Export (or On-Demand via UI)
+*(Tip: Daily lights-on camera snapshots can be enabled directly in any Environment or Plant modal — no YAML automation needed!)*
 ```yaml
-alias: "iGro - Daily Noon Tent Photo"
+alias: "iGro - Weekly Flowering Timelapse"
 trigger:
   - platform: time
-    at: "12:00:00"
+    at: "20:00:00"
+condition:
+  - condition: time
+    weekday:
+      - sun
 action:
-  - service: igro.capture_photo
+  - service: igro.generate_timelapse
     data:
       plant: "Northern Lights #1"
-      caption: "Daily noon check-in"
+      stage: flowering
+      output_format: auto
+      fps: 6
+      show_overlay: true
 ```
 
 ### Alert When VPD Leaves Optimal Range
