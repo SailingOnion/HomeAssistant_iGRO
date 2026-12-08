@@ -2062,13 +2062,32 @@ class IGroDatabase:
                 )
 
         latest = ordered[-1]
+        earliest = ordered[0]
+        plant_row = conn.execute(
+            "SELECT started_at FROM plants WHERE id = ?", (plant_id,)
+        ).fetchone()
+        new_started_at = plant_row["started_at"] if plant_row else earliest["started_at"]
+        earliest_dt = parse_iso_datetime(earliest["started_at"])
+        plant_start_dt = parse_iso_datetime(new_started_at)
+        if (
+            earliest_dt is not None
+            and (plant_start_dt is None or earliest_dt < plant_start_dt)
+        ):
+            new_started_at = earliest["started_at"]
+
         conn.execute(
             """
             UPDATE plants
-            SET stage = ?, stage_started_at = ?, updated_at = ?
+            SET stage = ?, stage_started_at = ?, started_at = ?, updated_at = ?
             WHERE id = ?
             """,
-            (latest["stage"], latest["started_at"], utc_now_iso(), plant_id),
+            (
+                latest["stage"],
+                latest["started_at"],
+                new_started_at,
+                utc_now_iso(),
+                plant_id,
+            ),
         )
         row = conn.execute("SELECT * FROM plants WHERE id = ?", (plant_id,)).fetchone()
         return _row_to_dict(row)
@@ -2091,6 +2110,29 @@ class IGroDatabase:
         old_stage = existing["stage"]
         if old_stage == stage and not changed_at:
             return dict(existing)
+
+        # When backdating a stage change (or supplying a date-only timestamp earlier than
+        # the auto-created initial stage row), remove conflicting later-dated entries for
+        # the initial placeholder or earlier/same lifecycle stages so the newly selected
+        # stage becomes the plant's active stage cleanly (Issue #41).
+        when_dt = parse_iso_datetime(when)
+        if when_dt is not None:
+            target_idx = GROW_STAGES.index(stage) if stage in GROW_STAGES else -1
+            existing_hist = conn.execute(
+                "SELECT id, stage, started_at, notes FROM stage_history WHERE plant_id = ?",
+                (plant_id,),
+            ).fetchall()
+            for hrow in existing_hist:
+                h_dt = parse_iso_datetime(hrow["started_at"])
+                if h_dt is None or h_dt < when_dt:
+                    continue
+                h_stage = hrow["stage"]
+                h_idx = GROW_STAGES.index(h_stage) if h_stage in GROW_STAGES else -1
+                is_initial_placeholder = hrow["notes"] == "Initial stage"
+                if is_initial_placeholder or (target_idx >= 0 and h_idx <= target_idx):
+                    conn.execute(
+                        "DELETE FROM stage_history WHERE id = ?", (hrow["id"],)
+                    )
 
         # Insert stage_history entry and chronologically recalculate chain
         conn.execute(
