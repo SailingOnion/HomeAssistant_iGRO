@@ -19,11 +19,12 @@ import {
   escapeHtml,
   formatDateTime,
   formatFileSize,
+  formatOptionLabel,
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.5.0";
-import { renderLineChartSvg } from "./charts.js?v=1.5.0";
+} from "./api.js?v=1.5.2";
+import { renderLineChartSvg } from "./charts.js?v=1.5.2";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -101,13 +102,13 @@ export function renderPlantModal(plant, state, haEntities) {
               <div class="form-field">
                 <label class="form-label">Plant Type</label>
                 <select class="select" name="plant_type">
-                  ${plantTypes.map((t) => `<option value="${t}" ${plant?.plant_type === t ? "selected" : ""}>${t.replace("_", " ")}</option>`).join("")}
+                  ${plantTypes.map((t) => `<option value="${t}" ${plant?.plant_type === t ? "selected" : ""}>${escapeHtml(formatOptionLabel(t))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">
                 <label class="form-label">Grow Stage</label>
                 <select class="select" name="stage">
-                  ${stages.map((s) => `<option value="${s}" ${(plant?.stage || "germination") === s ? "selected" : ""}>${STAGE_META[s]?.label || s}</option>`).join("")}
+                  ${stages.map((s) => `<option value="${s}" ${(plant?.stage || "germination") === s ? "selected" : ""}>${escapeHtml(STAGE_META[s]?.label || formatOptionLabel(s))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">
@@ -131,7 +132,7 @@ export function renderPlantModal(plant, state, haEntities) {
               <div class="form-field">
                 <label class="form-label">Grow Medium</label>
                 <select class="select" name="medium">
-                  ${mediums.map((m) => `<option value="${m}" ${(plant?.medium || "soil") === m ? "selected" : ""}>${m.replace("_", " ")}</option>`).join("")}
+                  ${mediums.map((m) => `<option value="${m}" ${(plant?.medium || "soil") === m ? "selected" : ""}>${escapeHtml(formatOptionLabel(m))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">
@@ -240,7 +241,7 @@ export function renderEnvironmentModal(env, state, haEntities) {
               <div class="form-field">
                 <label class="form-label">Type</label>
                 <select class="select" name="env_type">
-                  ${envTypes.map((t) => `<option value="${t}" ${(env?.env_type || "tent") === t ? "selected" : ""}>${t.replace("_", " ")}</option>`).join("")}
+                  ${envTypes.map((t) => `<option value="${t}" ${(env?.env_type || "tent") === t ? "selected" : ""}>${escapeHtml(formatOptionLabel(t))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">
@@ -1430,7 +1431,7 @@ export function renderPollenModal(batch, state) {
                   ${["high", "medium", "low", "depleted"]
                     .map(
                       (v) =>
-                        `<option value="${v}" ${(batch?.viability || "high") === v ? "selected" : ""}>${v.toUpperCase()}</option>`
+                        `<option value="${v}" ${(batch?.viability || "high") === v ? "selected" : ""}>${escapeHtml(formatOptionLabel(v))}</option>`
                     )
                     .join("")}
                 </select>
@@ -1484,7 +1485,7 @@ export function renderCrossModal(cross, state) {
                 <label class="form-label">Status</label>
                 <select class="select" name="status">
                   ${["planned", "pollinated", "maturing", "harvested", "failed"]
-                    .map((s) => `<option value="${s}" ${(cross?.status || "pollinated") === s ? "selected" : ""}>${s}</option>`)
+                    .map((s) => `<option value="${s}" ${(cross?.status || "pollinated") === s ? "selected" : ""}>${escapeHtml(formatOptionLabel(s))}</option>`)
                     .join("")}
                 </select>
               </div>
@@ -2732,7 +2733,7 @@ export function renderPopSeedModal(batch, state) {
               <div class="form-field">
                 <label class="form-label">Medium</label>
                 <select class="select" name="medium">
-                  ${mediums.map((m) => `<option value="${m}" ${m === "soil" ? "selected" : ""}>${m.replace("_", " ")}</option>`).join("")}
+                  ${mediums.map((m) => `<option value="${m}" ${m === "soil" ? "selected" : ""}>${escapeHtml(formatOptionLabel(m))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">
@@ -2794,7 +2795,7 @@ export function renderTakeClonesModal(plant, state) {
               <div class="form-field">
                 <label class="form-label">Rooting Medium</label>
                 <select class="select" name="medium">
-                  ${mediums.map((m) => `<option value="${m}" ${m === "rockwool" ? "selected" : ""}>${m.replace("_", " ")}</option>`).join("")}
+                  ${mediums.map((m) => `<option value="${m}" ${m === "rockwool" ? "selected" : ""}>${escapeHtml(formatOptionLabel(m))}</option>`).join("")}
                 </select>
               </div>
               <div class="form-field">

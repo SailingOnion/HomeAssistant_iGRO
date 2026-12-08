@@ -41,7 +41,7 @@ class IGroPlantFeedsPerDayNumber(IGroPlantEntity, NumberEntity):
         await self.coordinator.db.async_upsert_fertigation_schedule(
             self._plant_id, {"feeds_per_day": int(round(value))}
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroPlantShotDurationNumber(IGroPlantEntity, NumberEntity):
@@ -71,7 +71,7 @@ class IGroPlantShotDurationNumber(IGroPlantEntity, NumberEntity):
         await self.coordinator.db.async_upsert_fertigation_schedule(
             self._plant_id, {"shot_duration_s": float(value)}
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroEnvironmentTargetVpdNumber(IGroEnvironmentEntity, NumberEntity):
@@ -106,7 +106,7 @@ class IGroEnvironmentTargetVpdNumber(IGroEnvironmentEntity, NumberEntity):
             self._env_id, {col: round(float(value), 2)}
         )
         self.coordinator.climate.clear_state(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroEnvironmentTargetTempNumber(IGroEnvironmentEntity, NumberEntity):
@@ -141,7 +141,7 @@ class IGroEnvironmentTargetTempNumber(IGroEnvironmentEntity, NumberEntity):
             self._env_id, {col: round(float(value), 1)}
         )
         self.coordinator.climate.clear_state(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroEnvironmentTargetHumidityNumber(IGroEnvironmentEntity, NumberEntity):
@@ -176,7 +176,7 @@ class IGroEnvironmentTargetHumidityNumber(IGroEnvironmentEntity, NumberEntity):
             self._env_id, {col: round(float(value), 1)}
         )
         self.coordinator.climate.clear_state(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 async def async_setup_entry(

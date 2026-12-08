@@ -87,7 +87,7 @@ class IGroTasksTodoList(IGroSummaryEntity, TodoListEntity):
                 "auto_log_on_complete": False,
             }
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         """Update or complete an iGro reminder from Home Assistant's To-Do UI."""
@@ -104,13 +104,13 @@ class IGroTasksTodoList(IGroSummaryEntity, TodoListEntity):
             if item.description is not None:
                 updates["notes"] = item.description
             await self.coordinator.db.async_update_reminder(item.uid, updates)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         """Delete reminders removed from the HA To-Do list."""
         for uid in uids:
             await self.coordinator.db.async_delete_reminder(uid)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 async def async_setup_entry(

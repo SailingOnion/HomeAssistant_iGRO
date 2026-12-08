@@ -151,7 +151,7 @@ async def async_save_photo_bytes(
             "source": source,
         },
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     return record
 
 
@@ -317,7 +317,7 @@ async def async_generate_timelapse(
             "url": record["url"],
         },
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     return record
 
 

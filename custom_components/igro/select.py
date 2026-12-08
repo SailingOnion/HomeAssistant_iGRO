@@ -46,7 +46,7 @@ class IGroPlantStageSelect(IGroPlantEntity, SelectEntity):
             EVENT_STAGE_CHANGED,
             {"plant_id": self._plant_id, "stage": option},
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroPlantFertigationModeSelect(IGroPlantEntity, SelectEntity):
@@ -73,7 +73,7 @@ class IGroPlantFertigationModeSelect(IGroPlantEntity, SelectEntity):
         await self.coordinator.db.async_upsert_fertigation_schedule(
             self._plant_id, {"mode": option}
         )
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 class IGroEnvironmentClimateModeSelect(IGroEnvironmentEntity, SelectEntity):
@@ -100,7 +100,7 @@ class IGroEnvironmentClimateModeSelect(IGroEnvironmentEntity, SelectEntity):
             self._env_id, {"climate_control_mode": option}
         )
         self.coordinator.climate.clear_state(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 async def async_setup_entry(

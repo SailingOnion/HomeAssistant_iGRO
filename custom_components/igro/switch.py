@@ -62,7 +62,7 @@ class IGroEnvironmentLightScheduleSwitch(IGroEnvironmentEntity, SwitchEntity):
             self._env_id, {"light_schedule_enabled": True}
         )
         self.coordinator.clear_light_dispatch_throttle(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable automated light schedule control."""
@@ -70,7 +70,7 @@ class IGroEnvironmentLightScheduleSwitch(IGroEnvironmentEntity, SwitchEntity):
             self._env_id, {"light_schedule_enabled": False}
         )
         self.coordinator.clear_light_dispatch_throttle(self._env_id)
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_refresh()
 
 
 async def async_setup_entry(
