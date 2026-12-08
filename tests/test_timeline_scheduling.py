@@ -149,3 +149,101 @@ def test_retrospective_stage_history_and_scheduled_transitions() -> None:
             assert len(snap_end["scheduled_stage_changes"]) == 0
 
     asyncio.run(_run())
+
+
+def test_backdated_stage_change_updates_current_stage_and_start_date() -> None:
+    """Backdating a stage change earlier than plant creation updates stage cleanly (Issue #41)."""
+
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = IGroDatabase(Path(tmp) / "igro.db")
+            await db.async_initialize()
+
+            # 1. Create a plant today in default germination
+            plant = await db.async_create_plant(
+                {
+                    "name": "Northern Lights #1",
+                    "started_at": "2026-12-08T15:00:00+00:00",
+                    "stage_started_at": "2026-12-08T15:00:00+00:00",
+                }
+            )
+            assert plant["stage"] == "germination"
+
+            # 2. Backdate stage transition to vegetative 3 weeks earlier
+            updated = await db.async_set_plant_stage(
+                plant["id"],
+                "vegetative",
+                notes="Already in veg",
+                changed_at="2026-11-15",
+            )
+            assert updated is not None
+            assert updated["stage"] == "vegetative"
+            assert updated["stage_started_at"] == "2026-11-15"
+            assert updated["started_at"] == "2026-11-15"
+
+            snap = await db.async_get_snapshot()
+            hist = [h for h in snap["stage_history"] if h["plant_id"] == plant["id"]]
+            assert [h["stage"] for h in hist] == ["vegetative"]
+            assert hist[0]["ended_at"] is None
+
+            # 3. Backdate a subsequent transition to flowering (later than veg, still in past)
+            updated2 = await db.async_set_plant_stage(
+                plant["id"],
+                "flowering",
+                notes="Flipped 12/12",
+                changed_at="2026-12-01",
+            )
+            assert updated2 is not None
+            assert updated2["stage"] == "flowering"
+            assert updated2["stage_started_at"] == "2026-12-01"
+            assert updated2["started_at"] == "2026-11-15"
+
+            snap2 = await db.async_get_snapshot()
+            hist2 = [h for h in snap2["stage_history"] if h["plant_id"] == plant["id"]]
+            assert [h["stage"] for h in hist2] == ["vegetative", "flowering"]
+            assert hist2[0]["ended_at"] == "2026-12-01"
+            assert hist2[1]["ended_at"] is None
+
+            # 4. Adding an even earlier retrospective germination entry pulls started_at back
+            #    while keeping current stage at flowering
+            await db.async_add_stage_history(
+                plant["id"], "germination", "2026-11-01", "Seed popped"
+            )
+            reloaded = await db.async_get_plant(plant["id"])
+            assert reloaded is not None
+            assert reloaded["stage"] == "flowering"
+            assert reloaded["started_at"] == "2026-11-01"
+
+            # 5. Same-day date-only string when plant was created later in the same day
+            plant2 = await db.async_create_plant(
+                {
+                    "name": "Same Day Plant",
+                    "started_at": "2026-12-08T18:30:00+00:00",
+                    "stage_started_at": "2026-12-08T18:30:00+00:00",
+                }
+            )
+            updated_same_day = await db.async_set_plant_stage(
+                plant2["id"], "seedling", changed_at="2026-12-08"
+            )
+            assert updated_same_day is not None
+            assert updated_same_day["stage"] == "seedling"
+
+            # 6. Re-vegging (later date moving to earlier lifecycle stage) preserves both stages
+            reveg = await db.async_set_plant_stage(
+                plant["id"],
+                "vegetative",
+                notes="Re-vegging keeper",
+                changed_at="2026-12-08",
+            )
+            assert reveg is not None
+            assert reveg["stage"] == "vegetative"
+            snap3 = await db.async_get_snapshot()
+            hist3 = [h for h in snap3["stage_history"] if h["plant_id"] == plant["id"]]
+            assert [h["stage"] for h in hist3] == [
+                "germination",
+                "vegetative",
+                "flowering",
+                "vegetative",
+            ]
+
+    asyncio.run(_run())

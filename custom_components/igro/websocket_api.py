@@ -577,7 +577,7 @@ async def ws_delete_expense(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_expense(msg["expense_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -734,7 +734,7 @@ async def ws_set_plant_stage(
                     notes=notes,
                 )
             )
-        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
         connection.send_result(
             msg["id"],
             {"scheduled": schedules, "count": len(schedules)},
@@ -752,7 +752,7 @@ async def ws_set_plant_stage(
             EVENT_STAGE_CHANGED,
             {"plant_id": item["id"], "stage": stage},
         )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(
         msg["id"],
         {
@@ -1036,7 +1036,7 @@ async def ws_delete_log(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_log(msg["log_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -1069,7 +1069,7 @@ async def ws_add_stage_history(
     if created is None:
         connection.send_error(msg["id"], "not_found", "Plant not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"history": created})
 
 
@@ -1097,7 +1097,7 @@ async def ws_update_stage_history(
     if updated is None:
         connection.send_error(msg["id"], "not_found", "Stage history entry not found")
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"history": updated})
 
 
@@ -1123,7 +1123,7 @@ async def ws_delete_stage_history(
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_operation", str(err))
         return
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -1155,7 +1155,7 @@ async def ws_schedule_stage_change(
         auto_apply=msg.get("auto_apply", True),
         notes=msg.get("notes"),
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"schedule": created})
 
 
@@ -1186,7 +1186,7 @@ async def ws_apply_scheduled_stage_change(
         EVENT_STAGE_CHANGED,
         {"plant_id": applied["plant_id"], "stage": applied["stage"]},
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"applied": applied})
 
 
@@ -1210,7 +1210,7 @@ async def ws_cancel_scheduled_stage_change(
     cancelled = await coordinator.db.async_cancel_scheduled_stage_change(
         msg["schedule_id"]
     )
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"cancelled": cancelled})
 
 
@@ -1604,7 +1604,7 @@ async def ws_delete_preset(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_nutrient_preset(msg["preset_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -1679,7 +1679,7 @@ async def ws_delete_grow_cycle(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_grow_cycle(msg["cycle_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -1736,7 +1736,7 @@ async def ws_delete_harvest(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_harvest(msg["harvest_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -1784,7 +1784,7 @@ async def ws_delete_curing_log(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_curing_log(msg["curing_log_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2042,7 +2042,7 @@ async def ws_delete_reminder(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_reminder(msg["reminder_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2117,7 +2117,7 @@ async def ws_delete_pollen_batch(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_pollen_batch(msg["batch_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2217,7 +2217,7 @@ async def ws_delete_breeding_cross(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_breeding_cross(msg["cross_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2315,7 +2315,7 @@ async def ws_delete_seed_batch(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_seed_batch(msg["batch_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2415,7 +2415,7 @@ async def ws_delete_pheno_hunt(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_pheno_hunt(msg["hunt_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2463,7 +2463,7 @@ async def ws_delete_pheno_score(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_pheno_score(msg["score_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2538,7 +2538,7 @@ async def ws_delete_reservoir(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_reservoir(msg["reservoir_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2714,7 +2714,7 @@ async def ws_delete_dosing_channel(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_dosing_channel(msg["channel_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
@@ -2834,7 +2834,7 @@ async def ws_delete_fertigation_schedule(
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
     deleted = await coordinator.db.async_delete_fertigation_schedule(msg["plant_id"])
-    await coordinator.async_request_refresh()
+    await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
