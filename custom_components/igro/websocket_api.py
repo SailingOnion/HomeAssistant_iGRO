@@ -646,6 +646,10 @@ async def ws_delete_environment(
     {
         vol.Required("type"): f"{DOMAIN}/plants/create",
         vol.Required("data"): dict,
+        vol.Optional("quantity"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("start_index"): vol.Any(
+            vol.All(vol.Coerce(int), vol.Range(min=1, max=10000)), None
+        ),
     }
 )
 @websocket_api.async_response
@@ -654,14 +658,37 @@ async def ws_create_plant(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Create a new plant."""
+    """Create one or a sequentially numbered batch of plants."""
     coordinator = _get_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "iGro not initialized")
         return
-    created = await coordinator.db.async_create_plant(msg["data"])
+    payload = dict(msg["data"])
+    raw_qty = msg.get("quantity")
+    if raw_qty is None:
+        raw_qty = payload.pop("quantity", 1)
+    else:
+        payload.pop("quantity", None)
+    raw_start = msg.get("start_index")
+    if raw_start is None:
+        raw_start = payload.pop("start_index", None)
+    else:
+        payload.pop("start_index", None)
+
+    qty = max(1, min(100, int(raw_qty or 1)))
+    start_idx = int(raw_start) if raw_start not in (None, "") else None
+    created_list = await coordinator.db.async_create_plants_batch(
+        payload, qty, start_index=start_idx
+    )
     await coordinator.async_notify_structure_changed()
-    connection.send_result(msg["id"], {"plant": created})
+    connection.send_result(
+        msg["id"],
+        {
+            "plant": created_list[0] if created_list else None,
+            "plants": created_list,
+            "count": len(created_list),
+        },
+    )
 
 
 @websocket_api.websocket_command(

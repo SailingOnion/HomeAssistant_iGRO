@@ -16,6 +16,7 @@ import {
   REMINDER_ACTION_META,
   SEED_TYPE_META,
   STAGE_META,
+  computeBatchPlantNames,
   computeNextPlantName,
   downloadTextFile,
   escapeHtml,
@@ -4689,21 +4690,58 @@ class IGroPanel extends HTMLElement {
       return added;
     };
 
+    const updatePlantAutoPlaceholder = () => {
+      const nameInp = root.getElementById("plant-name-input");
+      if (!nameInp || this._modal?.data?.id) return;
+      const strainSel = root.querySelector("#plant-form [name='strain']");
+      const strainCustom = root.querySelector("#plant-form [name='strain_custom']");
+      const qtyInp = root.getElementById("plant-quantity-input");
+      const startInp = root.getElementById("plant-start-index-input");
+      const previewEl = root.getElementById("plant-batch-preview");
+      const submitBtn = root.getElementById("plant-submit-btn");
+
+      const effStrain =
+        strainSel?.value === "__new__"
+          ? (strainCustom?.value || "").trim()
+          : (strainSel?.value || "").trim();
+      const customBase = (nameInp.value || "").trim();
+      const baseForPreview = customBase || effStrain || "Northern Lights";
+
+      nameInp.placeholder = effStrain
+        ? `Auto: ${computeNextPlantName(effStrain, this._state.plants || [])}`
+        : `Auto: ${computeNextPlantName("Northern Lights", this._state.plants || [])}`;
+
+      const qty = Math.max(1, Math.min(100, parseInt(qtyInp?.value || "1", 10) || 1));
+      const startIdx = startInp?.value ? parseInt(startInp.value, 10) : null;
+      if (submitBtn) {
+        submitBtn.textContent = qty > 1 ? `Create ${qty} Plants` : "Create Plant";
+      }
+      if (previewEl) {
+        if (qty > 1) {
+          const names = computeBatchPlantNames(
+            baseForPreview,
+            qty,
+            this._state.plants || [],
+            startIdx
+          );
+          const summary =
+            names.length <= 4
+              ? names.join(", ")
+              : `${names[0]}, ${names[1]} ... ${names[names.length - 1]}`;
+          previewEl.textContent = `🌱 Will create ${names.length} plants: ${summary}`;
+          previewEl.style.display = "";
+        } else {
+          previewEl.style.display = "none";
+        }
+      }
+    };
+
+    root.getElementById("plant-name-input")?.addEventListener("input", updatePlantAutoPlaceholder);
+    root.getElementById("plant-quantity-input")?.addEventListener("input", updatePlantAutoPlaceholder);
+    root.getElementById("plant-start-index-input")?.addEventListener("input", updatePlantAutoPlaceholder);
+
     root.querySelectorAll("[data-catalogue-select]").forEach((sel) => {
       const customInp = sel.parentElement?.querySelector("[data-catalogue-custom]");
-      const updatePlantAutoPlaceholder = () => {
-        const nameInp = root.getElementById("plant-name-input");
-        if (!nameInp || this._modal?.data?.id) return;
-        const strainSel = root.querySelector("#plant-form [name='strain']");
-        const strainCustom = root.querySelector("#plant-form [name='strain_custom']");
-        const effStrain =
-          strainSel?.value === "__new__"
-            ? (strainCustom?.value || "").trim()
-            : (strainSel?.value || "").trim();
-        nameInp.placeholder = effStrain
-          ? `Auto: ${computeNextPlantName(effStrain, this._state.plants || [])}`
-          : `Auto: ${computeNextPlantName("Northern Lights", this._state.plants || [])}`;
-      };
 
       const syncCustomVisibility = () => {
         const isNew = sel.value === "__new__";
@@ -4744,6 +4782,13 @@ class IGroPanel extends HTMLElement {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      const rawQty = data.quantity;
+      const rawStartIdx = data.start_index;
+      delete data.quantity;
+      delete data.start_index;
+      const quantity = Math.max(1, Math.min(100, parseInt(rawQty || "1", 10) || 1));
+      const startIndex =
+        rawStartIdx !== undefined && rawStartIdx !== "" ? parseInt(rawStartIdx, 10) : null;
       resolveCatalogueFields(data, ["strain", "breeder"]);
       data.is_mother = fd.get("is_mother") !== null;
       data.auto_snapshot_enabled = fd.get("auto_snapshot_enabled") !== null;
@@ -4770,8 +4815,18 @@ class IGroPanel extends HTMLElement {
           await this._api.updatePlant(this._modal.data.id, data);
           this._showToast("Plant updated");
         } else {
-          const res = await this._api.createPlant(data);
-          this._showToast(`Added ${res?.plant?.name || "plant"}!`);
+          const res = await this._api.createPlant(data, {
+            quantity,
+            start_index: startIndex,
+          });
+          const createdPlants = res?.plants || (res?.plant ? [res.plant] : []);
+          if (createdPlants.length > 1) {
+            const first = createdPlants[0]?.name || "";
+            const last = createdPlants[createdPlants.length - 1]?.name || "";
+            this._showToast(`Added ${createdPlants.length} plants (${first} - ${last})!`);
+          } else {
+            this._showToast(`Added ${createdPlants[0]?.name || "plant"}!`);
+          }
         }
         this._modal = null;
         await this._refreshState();

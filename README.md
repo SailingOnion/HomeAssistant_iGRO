@@ -13,7 +13,8 @@
 - **Retrospective & Ahead-of-Time Stage Scheduling**: Backdate past stage transitions (auto re-chains stage history) or schedule future transitions (e.g., flip to Flowering next Monday) with optional automatic application.
 - Interactive stage progress stepper with themed native iGro modals (`Escape` to close, zero browser popups) + native Home Assistant `select` entity and automation services.
 
-### ☑️ Batch Actions & Whole-Tent Operations
+### ☑️ Batch Actions, Batch Plant Creation & Whole-Tent Operations
+- **Batch Plant Creation (1-100 Plants)**: Set a **Quantity** (and optional starting number) right inside the **+ Add Plant** modal (or `igro.create_plant`) to spawn a whole SOG run or pheno-hunt in one step with automatic sequential numbering (`Northern Lights #1` ... `Northern Lights #20`) and a live naming preview.
 - **Multi-Plant Selection Mode**: Toggle `☑️ Select` in the Plants view to bulk-log watering, feeding, training, defoliation, or flushes, bulk-transition stages (immediate, backdated, or scheduled ahead), or bulk-move plants between tents.
 - **Whole-Tent Quick Actions**: Run **📓 Batch Log** or **🔄 Flip Stage** for every active plant in a tent directly from any Environment card.
 - **Smart Volume Splitting**: Optional **"Split total volume evenly across N plants"** toggle automatically divides a mixed reservoir/bucket volume per plant and rescales nutrient totals cleanly.
@@ -180,7 +181,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.set_stage` / `igro.advance_stage` - Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
 - `igro.capture_photo` - Capture a snapshot from a Home Assistant camera into the Photo Journal
 - `igro.generate_timelapse` - Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
-- `igro.create_plant` - Create a new plant programmatically (auto-names `<Strain> #<N>` if `name` is omitted)
+- `igro.create_plant` - Create one or a sequentially numbered batch of plants (`quantity: 1-100`, auto-naming `<Strain> #<N>` if `name` is omitted)
 - `igro.record_harvest` - Record wet/dry/trim weights, rating, keeper status, and tasting notes
 - `igro.create_reminder` / `igro.complete_reminder` - Schedule or complete recurring/one-time grow reminders
 - `igro.fertigate_plant` - Trigger a safety-interlocked manual fertigation pulse shot

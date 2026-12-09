@@ -1413,20 +1413,40 @@ def compute_next_plant_name(
     base_name: str | None, existing_names: list[str]
 ) -> str:
     """Compute the next sequential plant name such as 'Northern Lights #1' (Issue #40)."""
+    return compute_batch_plant_names(
+        base_name, 1, existing_names=existing_names
+    )[0]
+
+
+def compute_batch_plant_names(
+    base_name: str | None,
+    quantity: int,
+    *,
+    existing_names: list[str] | None = None,
+    start_index: int | None = None,
+) -> list[str]:
+    """Generate sequential plant names such as 'Northern Lights #1' .. '#20' (Issue #38)."""
+    qty = max(1, min(100, int(quantity or 1)))
     clean_base = (base_name or "").strip() or "Plant"
-    pattern = re.compile(
-        rf"^{re.escape(clean_base)}(?:\s*#?\s*(\d+))?$", flags=re.IGNORECASE
-    )
-    highest = 0
-    for raw in existing_names:
-        candidate = (raw or "").strip()
-        if not candidate:
-            continue
-        match = pattern.match(candidate)
-        if not match:
-            continue
-        num_str = match.group(1)
-        num = int(num_str) if num_str is not None else 1
-        if num > highest:
-            highest = num
-    return f"{clean_base} #{highest + 1}"
+
+    if start_index is not None and int(start_index) >= 1:
+        first_num = int(start_index)
+    else:
+        pattern = re.compile(
+            rf"^{re.escape(clean_base)}(?:\s*#?\s*(\d+))?$", flags=re.IGNORECASE
+        )
+        highest = 0
+        for raw in existing_names or []:
+            candidate = (raw or "").strip()
+            if not candidate:
+                continue
+            match = pattern.match(candidate)
+            if not match:
+                continue
+            num_str = match.group(1)
+            num = int(num_str) if num_str is not None else 1
+            if num > highest:
+                highest = num
+        first_num = highest + 1
+
+    return [f"{clean_base} #{first_num + idx}" for idx in range(qty)]

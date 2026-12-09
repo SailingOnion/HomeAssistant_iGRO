@@ -19,6 +19,7 @@ import uuid
 
 from .calculations import (
     calculate_seed_maturity_date,
+    compute_batch_plant_names,
     compute_light_off_time_from_hours,
     compute_next_plant_name,
     format_hhmm,
@@ -1943,6 +1944,143 @@ class IGroDatabase:
     async def async_create_plant(self, data: dict[str, Any]) -> dict[str, Any]:
         """Create a new plant and initial stage_history record."""
         return await self._run(self._create_plant_sync, data)
+
+    async def async_create_plants_batch(
+        self,
+        data: dict[str, Any],
+        quantity: int = 1,
+        *,
+        start_index: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Atomically create 1..100 plants with sequential numbering (Issue #38)."""
+        return await self._run(
+            self._create_plants_batch_sync, data, quantity, start_index
+        )
+
+    def _create_plants_batch_sync(
+        self,
+        data: dict[str, Any],
+        quantity: int,
+        start_index: int | None,
+    ) -> list[dict[str, Any]]:
+        qty = max(1, min(100, int(quantity or 1)))
+        if qty == 1 and start_index is None:
+            return [self._create_plant_sync(data)]
+
+        now = utc_now_iso()
+        started_at = data.get("started_at") or now
+        stage = data.get("stage") or STAGE_GERMINATION
+        if stage not in GROW_STAGES:
+            stage = STAGE_GERMINATION
+        stage_started_at = data.get("stage_started_at") or started_at
+        raw_name = (data.get("name") or "").strip()
+        strain_val = (data.get("strain") or "").strip() or None
+        breeder_val = (data.get("breeder") or "").strip() or None
+
+        with self._connect() as conn:
+            existing_names = [
+                r["name"] for r in conn.execute("SELECT name FROM plants").fetchall()
+            ]
+            if qty == 1 and raw_name and start_index is None:
+                names = [raw_name]
+            else:
+                names = compute_batch_plant_names(
+                    raw_name or strain_val or "Plant",
+                    qty,
+                    existing_names=existing_names,
+                    start_index=start_index,
+                )
+
+            if breeder_val:
+                self._ensure_breeder_in_conn(conn, breeder_val)
+            if strain_val:
+                self._ensure_strain_in_conn(
+                    conn,
+                    strain_val,
+                    breeder_name=breeder_val,
+                    plant_type=data.get("plant_type") or "photoperiod",
+                    expected_flower_days=(
+                        int(data["expected_flower_days"])
+                        if data.get("expected_flower_days") not in (None, "")
+                        else None
+                    ),
+                )
+
+            created: list[dict[str, Any]] = []
+            for p_name in names:
+                plant_id = uuid.uuid4().hex[:12]
+                record = {
+                    "id": plant_id,
+                    "name": p_name,
+                    "strain": strain_val,
+                    "breeder": breeder_val,
+                    "plant_type": data.get("plant_type") or "photoperiod",
+                    "medium": data.get("medium") or "soil",
+                    "pot_size": data.get("pot_size") or None,
+                    "environment_id": data.get("environment_id") or None,
+                    "grow_cycle_id": data.get("grow_cycle_id") or None,
+                    "breeding_cross_id": data.get("breeding_cross_id") or None,
+                    "seed_batch_id": data.get("seed_batch_id") or None,
+                    "mother_plant_id": data.get("mother_plant_id") or None,
+                    "is_mother": 1 if data.get("is_mother") else 0,
+                    "clone_generation": (
+                        int(data["clone_generation"])
+                        if data.get("clone_generation") not in (None, "")
+                        else None
+                    ),
+                    "rooting_days": (
+                        int(data["rooting_days"])
+                        if data.get("rooting_days") not in (None, "")
+                        else None
+                    ),
+                    "clone_rooted": (
+                        (1 if data["clone_rooted"] else 0)
+                        if data.get("clone_rooted") not in (None, "")
+                        else None
+                    ),
+                    "stage": stage,
+                    "started_at": started_at,
+                    "stage_started_at": stage_started_at,
+                    "soil_moisture_entity_id": data.get("soil_moisture_entity_id") or None,
+                    "camera_entity_id": data.get("camera_entity_id") or None,
+                    "auto_snapshot_enabled": 1 if data.get("auto_snapshot_enabled") else 0,
+                    "auto_snapshot_time": format_hhmm(
+                        *parse_hhmm(data.get("auto_snapshot_time"), (12, 0))
+                    ),
+                    "auto_snapshot_only_lights_on": (
+                        1
+                        if data.get("auto_snapshot_only_lights_on") is None
+                        or data.get("auto_snapshot_only_lights_on")
+                        else 0
+                    ),
+                    "last_auto_snapshot_date": data.get("last_auto_snapshot_date") or None,
+                    "cover_photo_id": data.get("cover_photo_id") or None,
+                    "expected_flower_days": data.get("expected_flower_days"),
+                    "notes": data.get("notes") or None,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                cols = ", ".join(record.keys())
+                placeholders = ", ".join(["?"] * len(record))
+                conn.execute(
+                    f"INSERT INTO plants ({cols}) VALUES ({placeholders})",
+                    list(record.values()),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO stage_history (id, plant_id, stage, started_at, notes)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uuid.uuid4().hex[:12],
+                        plant_id,
+                        stage,
+                        stage_started_at,
+                        "Initial stage",
+                    ),
+                )
+                created.append(record)
+        return created
 
     def _create_plant_sync(self, data: dict[str, Any]) -> dict[str, Any]:
         plant_id = data.get("id") or uuid.uuid4().hex[:12]

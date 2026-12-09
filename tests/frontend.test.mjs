@@ -118,7 +118,7 @@ test("api.js formatting and nutrient scaling helpers work accurately", async () 
   assert.equal(api.formatFileSize(2048), "2.0 KB");
   assert.equal(api.formatFileSize(2 * 1024 * 1024), "2.00 MB");
 
-  // computeNextPlantName (Issue #40)
+  // computeNextPlantName & computeBatchPlantNames (Issues #38 & #40)
   assert.equal(api.computeNextPlantName("Northern Lights", []), "Northern Lights #1");
   assert.equal(
     api.computeNextPlantName("Northern Lights", [
@@ -126,6 +126,19 @@ test("api.js formatting and nutrient scaling helpers work accurately", async () 
       { name: "Northern Lights #2" },
     ]),
     "Northern Lights #3"
+  );
+  assert.deepEqual(api.computeBatchPlantNames("Northern Lights", 3, []), [
+    "Northern Lights #1",
+    "Northern Lights #2",
+    "Northern Lights #3",
+  ]);
+  assert.deepEqual(
+    api.computeBatchPlantNames("Northern Lights", 2, [{ name: "Northern Lights #5" }]),
+    ["Northern Lights #6", "Northern Lights #7"]
+  );
+  assert.deepEqual(
+    api.computeBatchPlantNames("Northern Lights", 2, [], 10),
+    ["Northern Lights #10", "Northern Lights #11"]
   );
 
   // scaleNutrientsForVolume
