@@ -64,7 +64,7 @@ Go to **💧 Fertigation -> ⏱ Plant Schedules** and select a plant from **+ Co
 - **Fixed Clock Times**: Comma-separated list of exact local times (for example, `08:00, 12:00, 16:00`).
 - **Moisture Triggered**: Triggers a shot whenever the plant's bound soil moisture sensor drops below `moisture_threshold_pct` (with a `moisture_cooldown_min` lockout).
 
-Every completed fertigation shot automatically logs a `feed` (or `water`) entry in the plant's Grow Journal with calculated volume (`mL`), reservoir pH/EC, and live tent climate.
+Every completed fertigation shot automatically logs a `feed` (or `water`) entry in the plant's Grow Journal with calculated volume (`mL`), live reservoir pH/EC, and live tent climate. When the parent reservoir has an **Active Feed Recipe** (set automatically after **Ordered Batch Mix** or selected manually in the Reservoir modal for hand-mixed tanks), iGro also attaches the recipe name and volume-scaled nutrient ingredients (`total_amount` mL/g) to every automated feed log and pushes the update live to open UI sessions.
 
 ---
 

@@ -24,8 +24,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.6.0";
-import { renderLineChartSvg } from "./charts.js?v=1.6.0";
+} from "./api.js?v=1.7.0";
+import { renderLineChartSvg } from "./charts.js?v=1.7.0";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -699,27 +699,38 @@ export function renderLogModal(defaults, state) {
               </div>
 
               ${
-                showFeedFields && allPresets.length
+                showFeedFields
                   ? `
                 <div class="form-field full">
-                  <label class="form-label">🧪 Apply Nutrient Preset</label>
-                  <select class="select" id="log-preset-select">
-                    <option value="">— Choose a saved recipe to auto-fill —</option>
-                    ${
-                      suggestedPresets.length
-                        ? `<optgroup label="⭐ Recommended for ${escapeHtml(selectedPlant?.name || "Plant")} (${escapeHtml(STAGE_META[selectedPlant?.stage]?.label || "")} Wk ${selectedPlant?.stage_week ?? 1})">
-                            ${suggestedPresets.map((pr) => `<option value="${escapeHtml(pr.id)}" ${defaults.preset_id === pr.id ? "selected" : ""}>⭐ ${escapeHtml(pr.name)}</option>`).join("")}
-                          </optgroup>`
-                        : ""
-                    }
-                    ${
-                      otherPresets.length
-                        ? `<optgroup label="${suggestedPresets.length ? "Other Presets" : "Saved Presets"}">
-                            ${otherPresets.map((pr) => `<option value="${escapeHtml(pr.id)}" ${defaults.preset_id === pr.id ? "selected" : ""}>${escapeHtml(pr.name)}</option>`).join("")}
-                          </optgroup>`
-                        : ""
-                    }
-                  </select>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px;flex-wrap:wrap;">
+                    <label class="form-label" style="margin:0;">🧪 Apply Feed Recipe</label>
+                    <button type="button" class="btn btn-sm" data-open-recipes-tab="1">📚 Manage Feed Recipes</button>
+                  </div>
+                  ${
+                    allPresets.length
+                      ? `
+                    <select class="select" id="log-preset-select">
+                      <option value="">- Choose a saved Feed Recipe to auto-fill -</option>
+                      ${
+                        suggestedPresets.length
+                          ? `<optgroup label="⭐ Recommended for ${escapeHtml(selectedPlant?.name || "Plant")} (${escapeHtml(STAGE_META[selectedPlant?.stage]?.label || "")} Wk ${selectedPlant?.stage_week ?? 1})">
+                              ${suggestedPresets.map((pr) => `<option value="${escapeHtml(pr.id)}" ${defaults.preset_id === pr.id ? "selected" : ""}>⭐ ${escapeHtml(pr.name)}</option>`).join("")}
+                            </optgroup>`
+                          : ""
+                      }
+                      ${
+                        otherPresets.length
+                          ? `<optgroup label="${suggestedPresets.length ? "Other Feed Recipes" : "Saved Feed Recipes"}">
+                              ${otherPresets.map((pr) => `<option value="${escapeHtml(pr.id)}" ${defaults.preset_id === pr.id ? "selected" : ""}>${escapeHtml(pr.name)}</option>`).join("")}
+                            </optgroup>`
+                          : ""
+                      }
+                    </select>
+                  `
+                      : `<div style="padding:8px 10px;border-radius:8px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;color:var(--igro-text-muted);">
+                          No Feed Recipes saved yet - add ingredients below and check <strong>💾 Save as Feed Recipe</strong> to reuse them with one click.
+                        </div>`
+                  }
                 </div>
               `
                   : ""
@@ -793,6 +804,41 @@ export function renderLogModal(defaults, state) {
                   <div id="scaled-mix-preview" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);font-size:12px;">
                     ${renderScaledMixHtml(nutrients, defaults.water_volume_ml)}
                   </div>
+                  ${
+                    !isEdit
+                      ? `
+                    <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--igro-surface-2);border:1px solid var(--igro-border);">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;">
+                        <input type="checkbox" id="log-save-as-recipe" name="save_as_recipe" ${defaults.save_as_recipe ? "checked" : ""} />
+                        <span>💾 Save these ingredients as a reusable Feed Recipe</span>
+                      </label>
+                      <div id="save-as-recipe-fields" style="display:${defaults.save_as_recipe ? "grid" : "none"};grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+                        <div class="form-field" style="grid-column:1 / -1;">
+                          <label class="form-label">Recipe Name *</label>
+                          <input class="input" id="log-recipe-name" name="recipe_name" placeholder="e.g. Flower Week 4 Bloom" value="${escapeHtml(defaults.recipe_name || "")}" />
+                        </div>
+                        <div class="form-field">
+                          <label class="form-label">Target Stage (optional)</label>
+                          <select class="select" name="recipe_stage">
+                            <option value="">Any Stage</option>
+                            ${(state.meta?.stages || Object.keys(STAGE_META))
+                              .map((s) => `<option value="${s}" ${(defaults.recipe_stage ?? selectedPlant?.stage ?? "") === s ? "selected" : ""}>${STAGE_META[s]?.label || s}</option>`)
+                              .join("")}
+                          </select>
+                        </div>
+                        <div class="form-field">
+                          <label class="form-label">Stage Week Range (optional)</label>
+                          <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;">
+                            <input class="input" type="number" min="1" max="52" name="recipe_week_start" placeholder="From wk" value="${defaults.recipe_week_start ?? ""}" />
+                            <span style="color:var(--igro-text-muted);">-</span>
+                            <input class="input" type="number" min="1" max="52" name="recipe_week_end" placeholder="To wk" value="${defaults.recipe_week_end ?? ""}" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  `
+                      : ""
+                  }
                 </div>
               `
                   : ""
@@ -849,15 +895,15 @@ export function renderPresetModal(preset, state) {
     <div class="modal-backdrop" data-close-modal="1">
       <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <h3 class="modal-title">${isEdit ? "✏️ Edit Nutrient Preset" : "🧪 New Nutrient Preset"}</h3>
+          <h3 class="modal-title">${isEdit ? "✏️ Edit Feed Recipe" : "🧪 New Feed Recipe"}</h3>
           <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
         </div>
         <form id="preset-form">
           <div class="modal-body">
             <div class="form-grid">
               <div class="form-field full">
-                <label class="form-label">Preset Name *</label>
-                <input class="input" name="name" required placeholder="e.g. Veg Week 2–4 Base" value="${escapeHtml(preset?.name || "")}" />
+                <label class="form-label">Recipe Name *</label>
+                <input class="input" name="name" required placeholder="e.g. Veg Week 2-4 Base" value="${escapeHtml(preset?.name || "")}" />
               </div>
               <div class="form-field">
                 <label class="form-label">Target Stage (optional)</label>
@@ -916,7 +962,7 @@ export function renderPresetModal(preset, state) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn" data-close-modal="1">Cancel</button>
-            <button type="submit" class="btn btn-primary">${isEdit ? "Save Preset" : "Create Preset"}</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? "Save Recipe" : "Create Recipe"}</button>
           </div>
         </form>
       </div>
@@ -1408,7 +1454,7 @@ export function renderReminderModal(reminder, state) {
                 presets.length
                   ? `
                 <div class="form-field full">
-                  <label class="form-label">Linked Nutrient Preset (optional — auto-fills journal when completed)</label>
+                  <label class="form-label">Linked Feed Recipe (optional - auto-fills journal when completed)</label>
                   <select class="select" name="preset_id">
                     <option value="">None</option>
                     ${presets
@@ -2056,6 +2102,21 @@ export function renderReservoirModal(reservoir, state, haEntities) {
                 <label class="form-label">Settle Delay Between Auto-Trims (s)</label>
                 <input class="input" type="number" step="10" min="30" name="settle_delay_s" value="${reservoir?.settle_delay_s ?? 180}" />
               </div>
+              <div class="form-field full">
+                <label class="form-label">🧪 Active Feed Recipe (attached to auto-fertigation journal logs)</label>
+                <select class="select" name="last_preset_id">
+                  <option value="">None (Plain water / unlinked mix)</option>
+                  ${(state.nutrient_presets || [])
+                    .map(
+                      (pr) =>
+                        `<option value="${escapeHtml(pr.id)}" ${reservoir?.last_preset_id === pr.id ? "selected" : ""}>🧪 ${escapeHtml(pr.name)}</option>`
+                    )
+                    .join("")}
+                </select>
+                <span style="font-size:11px;color:var(--igro-text-muted);margin-top:3px;display:block;">
+                  Automatically updated after Ordered Batch Mix, or pick a recipe manually for hand-mixed reservoirs so every plant feed shot logs scaled ingredients.
+                </span>
+              </div>
 
               <div class="form-field full" style="margin-top:4px;font-weight:700;font-size:13px;">🔗 Live Sensors &amp; Safety Interlocks</div>
               <div class="form-field">
@@ -2243,22 +2304,25 @@ export function renderMixBatchModal(reservoir, state) {
     <div class="modal-backdrop" data-close-modal="1">
       <div class="modal" style="max-width:500px;" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <h3 class="modal-title">🧪 Ordered Batch Mix — ${escapeHtml(reservoir.name)}</h3>
+          <h3 class="modal-title">🧪 Ordered Batch Mix - ${escapeHtml(reservoir.name)}</h3>
           <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
         </div>
         <form id="mix-batch-form">
           <div class="modal-body">
             <p style="margin:0 0 8px;font-size:13px;color:var(--igro-text-muted);">
-              Select a saved Nutrient Preset and target water volume. iGro will dose channels strictly in mix-order (Silica → Cal-Mag → Base A → Base B → Additives) with stir delays and safety caps.
+              Select a saved Feed Recipe and target water volume. iGro will dose channels strictly in mix-order (Silica → Cal-Mag → Base A → Base B → Additives) with stir delays and safety caps, and attach the recipe to future auto-fertigation journal logs.
             </p>
             <div class="form-grid">
               <div class="form-field full">
-                <label class="form-label">Nutrient Preset *</label>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px;">
+                  <label class="form-label" style="margin:0;">Feed Recipe *</label>
+                  <button type="button" class="btn btn-sm" data-open-new-recipe-from-mix="1">+ New Recipe</button>
+                </div>
                 <select class="select" name="preset_id" required>
                   ${
                     presets.length
-                      ? presets.map((pr) => `<option value="${escapeHtml(pr.id)}">🧪 ${escapeHtml(pr.name)}</option>`).join("")
-                      : `<option value="">No presets saved — create one under Journal → Nutrient Presets</option>`
+                      ? presets.map((pr) => `<option value="${escapeHtml(pr.id)}" ${reservoir?.last_preset_id === pr.id ? "selected" : ""}>🧪 ${escapeHtml(pr.name)}</option>`).join("")
+                      : `<option value="">No Feed Recipes saved yet - click + New Recipe above</option>`
                   }
                 </select>
               </div>

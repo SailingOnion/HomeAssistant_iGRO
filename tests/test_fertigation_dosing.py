@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.igro.database import IGroDatabase
+from custom_components.igro.database import SCHEMA_VERSION, IGroDatabase
 from custom_components.igro.fertigation import (
+    IGroFertigationController,
+    build_fertigation_journal_entry,
     compute_auto_trim_dose,
     compute_high_frequency_shot_times,
     compute_next_fertigation_time,
@@ -319,3 +323,199 @@ async def test_database_reservoir_dosing_and_fertigation_lifecycle(
     assert len(snap["fertigation_events"]) == 1
     assert snap["daily_fert_vol"][plant["id"]] == 200.0
     assert snap["daily_channel_dose"][ch["id"]] == 25.0
+
+
+def test_build_fertigation_journal_entry_with_recipe() -> None:
+    """Auto-fertigation journal entries attach scaled recipe ingredients when present (#42)."""
+    res = {"id": "r1", "name": "Flower Res 60L", "ph": 5.85, "ec": 1.65}
+    preset = {
+        "id": "pr1",
+        "name": "Flower Week 4 Bloom",
+        "nutrients": [
+            {"name": "Base A", "amount": 2.0, "unit": "mL/L"},
+            {"name": "Cal-Mag", "amount": 1.0, "unit": "mL/L"},
+        ],
+    }
+
+    with_recipe = build_fertigation_journal_entry(
+        plant_id="p1",
+        trigger_type="scheduled",
+        shot_s=20.0,
+        volume_ml=500.0,
+        log_type="feed",
+        reservoir=res,
+        preset=preset,
+        env_readings={"temp_c": 24.5, "humidity": 55.0, "vpd_kpa": 1.15},
+    )
+    assert with_recipe["title"] == "Auto Fertigation (Scheduled) - Flower Week 4 Bloom"
+    assert "[Recipe: Flower Week 4 Bloom]" in with_recipe["notes"]
+    assert with_recipe["water_volume_ml"] == 500.0
+    assert with_recipe["ph"] == 5.85
+    assert with_recipe["ec"] == 1.65
+    assert with_recipe["vpd_kpa"] == 1.15
+    assert len(with_recipe["nutrients"]) == 2
+    assert with_recipe["nutrients"][0]["total_amount"] == 1.0
+    assert with_recipe["nutrients"][0]["total_unit"] == "mL"
+    assert with_recipe["nutrients"][1]["total_amount"] == 0.5
+
+    without_recipe = build_fertigation_journal_entry(
+        plant_id="p1",
+        trigger_type="manual",
+        shot_s=10.0,
+        volume_ml=100.0,
+        reservoir=res,
+        preset=None,
+    )
+    assert without_recipe["title"] == "Auto Fertigation (Manual)"
+    assert "nutrients" not in without_recipe
+
+
+@pytest.mark.asyncio
+async def test_batch_mix_persists_recipe_and_auto_fertigation_logs_nutrients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Batch mix saves last_preset_id and fertigation shots log scaled ingredients (#42)."""
+    assert SCHEMA_VERSION >= 15
+    db = IGroDatabase(tmp_path / "igro.db")
+    await db.async_initialize()
+
+    env = await db.async_create_environment({"name": "Flower Tent"})
+    plant = await db.async_create_plant(
+        {"name": "Northern Lights #1", "environment_id": env["id"]}
+    )
+    preset = await db.async_create_nutrient_preset(
+        {
+            "name": "Coco Bloom Wk 4",
+            "stage": "flowering",
+            "target_ph": 5.8,
+            "target_ec": 1.7,
+            "nutrients": [
+                {"name": "Base A", "amount": 2.0, "unit": "mL/L"},
+                {"name": "Cal-Mag", "amount": 1.0, "unit": "mL/L"},
+            ],
+        }
+    )
+    res = await db.async_create_reservoir(
+        {
+            "name": "Flower Res",
+            "environment_id": env["id"],
+            "capacity_l": 40.0,
+        }
+    )
+    ch_a = await db.async_create_dosing_channel(
+        {
+            "reservoir_id": res["id"],
+            "name": "Base A Pump",
+            "role": "base_a",
+            "nutrient_name": "Base A",
+            "flow_rate_ml_s": 2.0,
+            "stir_delay_s": 0,
+            "bottle_capacity_ml": 1000.0,
+            "bottle_remaining_ml": 1000.0,
+        }
+    )
+    ch_cm = await db.async_create_dosing_channel(
+        {
+            "reservoir_id": res["id"],
+            "name": "Cal-Mag Pump",
+            "role": "cal_mag",
+            "nutrient_name": "Cal-Mag",
+            "flow_rate_ml_s": 2.0,
+            "stir_delay_s": 0,
+            "bottle_capacity_ml": 1000.0,
+            "bottle_remaining_ml": 1000.0,
+        }
+    )
+    sched = await db.async_upsert_fertigation_schedule(
+        plant["id"],
+        {
+            "reservoir_id": res["id"],
+            "mode": "scheduled",
+            "flow_rate_ml_s": 25.0,
+            "shot_duration_s": 20.0,
+            "max_shot_duration_s": 60.0,
+            "max_daily_volume_ml": 4000.0,
+        },
+    )
+
+    fired_events: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeBus:
+        def async_fire(self, event_type: str, event_data: dict[str, Any]) -> None:
+            fired_events.append((event_type, event_data))
+
+    class _FakeStates:
+        def get(self, entity_id: str) -> None:
+            return None
+
+    class _FakeServices:
+        async def async_call(
+            self, domain: str, service: str, data: dict[str, Any], blocking: bool = False
+        ) -> None:
+            return None
+
+    class _FakeHass:
+        def __init__(self) -> None:
+            self.bus = _FakeBus()
+            self.states = _FakeStates()
+            self.services = _FakeServices()
+
+    class _FakeCoordinator:
+        def __init__(self) -> None:
+            self.db = db
+            self.data: dict[str, Any] = {}
+            self.refresh_count = 0
+
+        async def async_refresh(self) -> None:
+            self.refresh_count += 1
+            snap = await self.db.async_get_snapshot()
+            self.data = {
+                "reservoirs": {
+                    r["id"]: {**r, "ph": 5.8, "ec": 1.7} for r in snap["reservoirs"]
+                },
+                "dosing_channels": snap["dosing_channels"],
+                "nutrient_presets": snap["nutrient_presets"],
+                "fertigation_schedules": {
+                    s["plant_id"]: s for s in snap["fertigation_schedules"]
+                },
+            }
+
+        def get_environment_readings_for_plant(self, plant_id: str) -> dict[str, Any]:
+            return {"temp_c": 24.0, "humidity": 52.0, "vpd_kpa": 1.2}
+
+    hass = _FakeHass()
+    coordinator = _FakeCoordinator()
+    await coordinator.async_refresh()
+    controller = IGroFertigationController(hass, coordinator)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("custom_components.igro.fertigation.asyncio.sleep", AsyncMock())
+
+    # 1. Run ordered batch mix -> persists last_preset_id on reservoir
+    await controller.async_run_batch_mix(res["id"], preset["id"], 10.0)
+    assert coordinator.data["reservoirs"][res["id"]]["last_preset_id"] == preset["id"]
+    assert ch_a["id"] and ch_cm["id"] and sched["id"]
+
+    # 2. Run auto-fertigation shot -> creates journal log with volume-scaled nutrients
+    refresh_before = coordinator.refresh_count
+    shot_result = await controller.async_run_fertigation_shot(
+        plant["id"], trigger_type="scheduled", duration_s=20.0
+    )
+    assert shot_result["blocked"] is False
+    assert coordinator.refresh_count > refresh_before
+
+    created_log = shot_result["created_log"]
+    assert created_log["log_type"] == "feed"
+    assert created_log["water_volume_ml"] == 500.0
+    assert created_log["ph"] == 5.8
+    assert created_log["ec"] == 1.7
+    assert "Coco Bloom Wk 4" in created_log["title"]
+    assert len(created_log["nutrients"]) == 2
+    by_name = {n["name"]: n for n in created_log["nutrients"]}
+    assert by_name["Base A"]["total_amount"] == 1.0
+    assert by_name["Base A"]["total_unit"] == "mL"
+    assert by_name["Cal-Mag"]["total_amount"] == 0.5
+
+    # Manual override of reservoir active recipe via async_update_reservoir works too
+    updated_res = await db.async_update_reservoir(res["id"], {"last_preset_id": ""})
+    assert updated_res is not None
+    assert updated_res["last_preset_id"] is None

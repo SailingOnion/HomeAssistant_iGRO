@@ -55,11 +55,12 @@ Log entries from a Plant card's quick action bar (`💧 Water`, `🧪 Feed`, `�
 - **Automatic Climate Snapshot**: Entries logged near the current time automatically capture the tent's live Temperature, Humidity, and Leaf VPD.
 - **Backdated & Planned Entries**: Pick a past timestamp to log retrospectively, or a future timestamp to schedule a **Planned** entry (check it off with one tap on **Done** when completed).
 
-### Creating & Using Nutrient Presets (Feed Recipes)
-1. Go to **📓 Journal -> 🧪 Nutrient Presets -> + New Preset**.
+### Creating & Using Feed Recipes
+1. Open the top-level **🧪 Feed Recipes** tab (also accessible from **📓 Journal -> 🧪 Feed Recipes**, the **💧 Fertigation** header, or the **📚 Manage Feed Recipes** button inside the Log Feed modal) and click **+ New Feed Recipe**.
 2. Enter a recipe name (for example, `Veg Week 3 Base`), optional stage & week range (so iGro recommends it automatically on matching plants), target pH / EC / PPM, and each nutrient ingredient with its dose rate (`mL/L`, `mL/gal`, `g/L`, `g/gal`, `tsp/gal`, `mL`, `g`).
-3. When logging a **Feed** entry:
-   - Pick the preset from the **Load Nutrient Preset** dropdown (stage/week-matched presets appear at the top with a `⭐`).
+3. Alternatively, save a recipe on the fly while logging any manual or batch **Feed**: enter your ingredients once, check **💾 Save these ingredients as a reusable Feed Recipe**, give it a name, and submit - iGro saves both the scaled journal entry and the reusable per-liter/per-gallon recipe in one step.
+4. When logging a **Feed** entry later:
+   - Pick the recipe from the **🧪 Apply Feed Recipe** dropdown (stage/week-matched recipes appear at the top with a `⭐`).
    - Enter your **Water Volume (mL)** - iGro automatically scales every per-liter / per-gallon ingredient live and shows the exact total mL/g to mix.
 
 ---

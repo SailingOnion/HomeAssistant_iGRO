@@ -219,6 +219,55 @@ def evaluate_probe_sanity(
     return True, None
 
 
+def build_fertigation_journal_entry(
+    *,
+    plant_id: str,
+    trigger_type: str,
+    shot_s: float,
+    volume_ml: float,
+    log_type: str = "feed",
+    reservoir: dict[str, Any] | None = None,
+    preset: dict[str, Any] | None = None,
+    env_readings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a Grow Journal payload for an automated fertigation shot.
+
+    When the parent reservoir has an active/last-mixed Feed Recipe (`preset`),
+    attaches the volume-scaled nutrient ingredients and recipe name.
+    """
+    res_ph = reservoir.get("ph") if reservoir else None
+    res_ec = reservoir.get("ec") if reservoir else None
+    title = f"Auto Fertigation ({trigger_type.title()})"
+    notes = f"{shot_s:.1f}s shot ({volume_ml:.0f} mL)"
+    if reservoir and reservoir.get("name"):
+        notes += f" from {reservoir['name']}"
+
+    payload: dict[str, Any] = {
+        "plant_id": plant_id,
+        "log_type": log_type,
+        "title": title,
+        "water_volume_ml": volume_ml,
+        "ph": res_ph,
+        "ec": res_ec,
+        "notes": notes,
+    }
+    if preset:
+        preset_name = (preset.get("name") or "").strip()
+        if preset_name:
+            payload["title"] = (
+                f"Auto Fertigation ({trigger_type.title()}) - {preset_name}"
+            )
+            payload["notes"] = f"{notes} [Recipe: {preset_name}]"
+        raw_nutrients = preset.get("nutrients") or []
+        if raw_nutrients:
+            payload["nutrients"] = scale_nutrients_for_volume(raw_nutrients, volume_ml)
+
+    for k, v in (env_readings or {}).items():
+        if v is not None:
+            payload[k] = v
+    return payload
+
+
 def plan_ordered_batch_mix(
     preset: dict[str, Any],
     target_volume_l: float,
@@ -615,22 +664,37 @@ class IGroFertigationController:
                 {"last_fed_at": event["logged_at"], "last_error": None},
             )
 
-            # Auto-log to Grow Journal
+            # Auto-log to Grow Journal (enriched with reservoir's active/last-mixed recipe)
             log_type = sched.get("auto_log_action") or "feed"
             env_readings = self.coordinator.get_environment_readings_for_plant(plant_id)
-            created_log = await self.coordinator.db.async_create_log(
-                {
-                    "plant_id": plant_id,
-                    "log_type": log_type,
-                    "title": f"Auto Fertigation ({trigger_type.title()})",
-                    "water_volume_ml": volume_ml,
-                    "ph": res_ph,
-                    "ec": res_ec,
-                    "notes": f"{shot_s:.1f}s shot ({volume_ml:.0f} mL)"
-                    + (f" from {res['name']}" if res else ""),
-                    **{k: v for k, v in env_readings.items() if v is not None},
-                }
+            active_preset: dict[str, Any] | None = None
+            last_preset_id = res.get("last_preset_id") if res else None
+            if last_preset_id:
+                active_preset = next(
+                    (
+                        p
+                        for p in data.get("nutrient_presets", [])
+                        if p["id"] == last_preset_id
+                    ),
+                    None,
+                )
+                if active_preset is None:
+                    active_preset = (
+                        await self.coordinator.db.async_get_nutrient_preset(
+                            last_preset_id
+                        )
+                    )
+            journal_payload = build_fertigation_journal_entry(
+                plant_id=plant_id,
+                trigger_type=trigger_type,
+                shot_s=shot_s,
+                volume_ml=volume_ml,
+                log_type=log_type,
+                reservoir=res,
+                preset=active_preset,
+                env_readings=env_readings,
             )
+            created_log = await self.coordinator.db.async_create_log(journal_payload)
             self.hass.bus.async_fire(
                 EVENT_LOG_CREATED,
                 {
@@ -857,7 +921,12 @@ class IGroFertigationController:
             now_iso = datetime.now(UTC).replace(microsecond=0).isoformat()
             await self.coordinator.db.async_update_reservoir(
                 reservoir_id,
-                {"status": "idle", "last_mixed_at": now_iso, "last_error": None},
+                {
+                    "status": "idle",
+                    "last_mixed_at": now_iso,
+                    "last_preset_id": preset_id,
+                    "last_error": None,
+                },
             )
             run = await self.coordinator.db.async_record_dosing_run(
                 {

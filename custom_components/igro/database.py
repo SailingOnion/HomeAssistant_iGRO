@@ -41,7 +41,7 @@ from .const import (
     STARTER_STRAINS,
 )
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 def utc_now_iso() -> str:
@@ -540,10 +540,12 @@ class IGroDatabase:
                     status TEXT NOT NULL DEFAULT 'idle',
                     last_error TEXT,
                     last_mixed_at TEXT,
+                    last_preset_id TEXT,
                     notes TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    FOREIGN KEY (environment_id) REFERENCES environments(id) ON DELETE SET NULL
+                    FOREIGN KEY (environment_id) REFERENCES environments(id) ON DELETE SET NULL,
+                    FOREIGN KEY (last_preset_id) REFERENCES nutrient_presets(id) ON DELETE SET NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS dosing_channels (
@@ -939,6 +941,14 @@ class IGroDatabase:
                 )
             if "purchased_at" not in seed_cols:
                 conn.execute("ALTER TABLE seed_batches ADD COLUMN purchased_at TEXT")
+
+            res_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(reservoirs)").fetchall()
+            }
+            if "last_preset_id" not in res_cols:
+                conn.execute("ALTER TABLE reservoirs ADD COLUMN last_preset_id TEXT")
+
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -4769,6 +4779,7 @@ class IGroDatabase:
             "status": data.get("status") or "idle",
             "last_error": None,
             "last_mixed_at": None,
+            "last_preset_id": data.get("last_preset_id") or None,
             "notes": data.get("notes") or None,
             "created_at": now,
             "updated_at": now,
@@ -4821,11 +4832,14 @@ class IGroDatabase:
             "status",
             "last_error",
             "last_mixed_at",
+            "last_preset_id",
             "notes",
         }
         updates: dict[str, Any] = {k: v for k, v in data.items() if k in allowed}
         if "name" in updates and not updates["name"]:
             updates.pop("name")
+        if "last_preset_id" in updates and updates["last_preset_id"] == "":
+            updates["last_preset_id"] = None
         for bf in ("auto_trim_enabled", "auto_ro_topoff"):
             if bf in updates:
                 updates[bf] = 1 if updates[bf] else 0

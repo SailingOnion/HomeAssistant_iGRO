@@ -154,6 +154,37 @@ test("api.js formatting and nutrient scaling helpers work accurately", async () 
   assert.equal(scaled[0].total_unit, "mL");
   assert.ok(scaled[1].total_amount > 13.0 && scaled[1].total_amount < 13.4);
   assert.equal(scaled[2].total_amount, 3);
+
+  // buildInlineFeedRecipePayload (Issue #42)
+  const recipe = api.buildInlineFeedRecipePayload({
+    recipeName: "  Flower Wk 4  ",
+    fallbackTitle: "Ignored Title",
+    stage: "flowering",
+    weekStart: "4",
+    weekEnd: "6",
+    ph: "6.0",
+    ec: "1.8",
+    ppm: "900",
+    nutrients: [
+      { name: "Base A", amount: "2.5", unit: "mL/L" },
+      { name: "   ", amount: "1", unit: "mL/L" },
+    ],
+    notes: "Mix Base A first",
+  });
+  assert.equal(recipe.name, "Flower Wk 4");
+  assert.equal(recipe.stage, "flowering");
+  assert.equal(recipe.week_start, 4);
+  assert.equal(recipe.week_end, 6);
+  assert.equal(recipe.target_ph, 6.0);
+  assert.equal(recipe.target_ec, 1.8);
+  assert.equal(recipe.target_ppm, 900);
+  assert.equal(recipe.nutrients.length, 1);
+  assert.equal(recipe.nutrients[0].name, "Base A");
+  assert.equal(recipe.nutrients[0].amount, "2.5");
+  assert.equal(
+    api.buildInlineFeedRecipePayload({ recipeName: "Empty", nutrients: [] }),
+    null
+  );
 });
 
 test("charts.js history parsing, VPD math, optimal stats, and SVG rendering work", async () => {

@@ -936,6 +936,7 @@ async def ws_list_logs(
         vol.Optional("plant_ids"): [str],
         vol.Optional("environment_id"): vol.Any(str, None),
         vol.Optional("split_water_volume", default=False): bool,
+        vol.Optional("save_as_recipe"): vol.Any(dict, None),
     }
 )
 @websocket_api.async_response
@@ -956,6 +957,46 @@ async def ws_create_log(
     split_vol = bool(
         msg.get("split_water_volume") or payload.pop("split_water_volume", False)
     )
+    save_as_recipe = msg.get("save_as_recipe") or payload.pop("save_as_recipe", None)
+
+    saved_preset: dict[str, Any] | None = None
+    if isinstance(save_as_recipe, dict):
+        recipe_nutrients = save_as_recipe.get("nutrients")
+        if recipe_nutrients is None:
+            recipe_nutrients = payload.get("nutrients") or []
+        recipe_name = (
+            save_as_recipe.get("name")
+            or payload.get("title")
+            or "Feed Recipe"
+        ).strip()
+        recipe_payload = {
+            "name": recipe_name,
+            "stage": save_as_recipe.get("stage") or None,
+            "week_start": save_as_recipe.get("week_start"),
+            "week_end": save_as_recipe.get("week_end"),
+            "target_ph": (
+                save_as_recipe.get("target_ph")
+                if save_as_recipe.get("target_ph") is not None
+                else payload.get("ph")
+            ),
+            "target_ec": (
+                save_as_recipe.get("target_ec")
+                if save_as_recipe.get("target_ec") is not None
+                else payload.get("ec")
+            ),
+            "target_ppm": (
+                save_as_recipe.get("target_ppm")
+                if save_as_recipe.get("target_ppm") is not None
+                else payload.get("ppm")
+            ),
+            "nutrients": recipe_nutrients,
+            "notes": (
+                save_as_recipe.get("notes")
+                if save_as_recipe.get("notes") is not None
+                else payload.get("notes")
+            ),
+        }
+        saved_preset = await coordinator.db.async_create_nutrient_preset(recipe_payload)
 
     logged_at = payload.get("logged_at")
     status = payload.get("status")
@@ -1001,6 +1042,7 @@ async def ws_create_log(
                 "log": created_list[0] if created_list else None,
                 "logs": created_list,
                 "count": len(created_list),
+                "saved_preset": saved_preset,
             },
         )
         return
@@ -1024,7 +1066,15 @@ async def ws_create_log(
         },
     )
     await coordinator.async_refresh()
-    connection.send_result(msg["id"], {"log": created, "logs": [created], "count": 1})
+    connection.send_result(
+        msg["id"],
+        {
+            "log": created,
+            "logs": [created],
+            "count": 1,
+            "saved_preset": saved_preset,
+        },
+    )
 
 
 @websocket_api.websocket_command(
