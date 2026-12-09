@@ -224,6 +224,39 @@ def test_build_timelapse_gif_and_graceful_encoder_handling(
         with Image.open(out_file) as gif_img:
             assert getattr(gif_img, "n_frames", 1) == 3
 
+        # End-to-end animated WebP build when Pillow WebP or ffmpeg is available
+        if "webp" in caps["supported_formats"]:
+            built_webp = build_timelapse_sync(
+                tmp_path,
+                photos,
+                output_format="webp",
+                fps=4.0,
+                max_width=320,
+                show_overlay=True,
+                plant=plant,
+            )
+            assert built_webp["output_format"] == "webp"
+            assert built_webp["mime_type"] == "image/webp"
+            assert built_webp["file_size_bytes"] > 0
+            assert (tmp_path / "timelapses" / built_webp["filename"]).is_file()
+
+        # End-to-end FFmpeg MP4 build when ffmpeg is available on the runner
+        if caps["ffmpeg_available"]:
+            built_mp4 = build_timelapse_sync(
+                tmp_path,
+                photos,
+                output_format="mp4",
+                fps=4.0,
+                max_width=320,
+                show_overlay=True,
+                plant=plant,
+            )
+            assert built_mp4["output_format"] == "mp4"
+            assert built_mp4["mime_type"] == "video/mp4"
+            assert built_mp4["frame_count"] == 3
+            assert built_mp4["file_size_bytes"] > 0
+            assert (tmp_path / "timelapses" / built_mp4["filename"]).is_file()
+
         # Fewer than 2 photos raises ValueError
         with pytest.raises(ValueError, match="At least 2"):
             build_timelapse_sync(tmp_path, [photos[0]], output_format="gif")
