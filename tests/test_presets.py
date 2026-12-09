@@ -8,6 +8,7 @@ import sys
 import tempfile
 from typing import Any
 
+from homeassistant.components import websocket_api
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -165,14 +166,21 @@ async def test_ws_create_log_inline_save_as_recipe(tmp_path: Path) -> None:
     while hasattr(handler, "__wrapped__"):
         handler = handler.__wrapped__
 
-    # Validate voluptuous schema accepts save_as_recipe
+    # Validate voluptuous WS schema accepts save_as_recipe
+    ws_schema_def = getattr(ws_create_log, "_ws_schema", None)
+    validator = (
+        websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(ws_schema_def)
+        if isinstance(ws_schema_def, dict)
+        else (ws_schema_def or (lambda m: m))
+    )
+
     raw_nutrients = [
         {"name": "Bloom A", "amount": "3", "unit": "mL/L"},
         {"name": "Cal-Mag", "amount": "1.5", "unit": "mL/L"},
     ]
     scaled_nutrients = scale_nutrients_for_volume(raw_nutrients, 4000)
 
-    msg = ws_create_log.schema(
+    msg = validator(
         {
             "id": 1,
             "type": f"{DOMAIN}/logs/create",
@@ -214,7 +222,7 @@ async def test_ws_create_log_inline_save_as_recipe(tmp_path: Path) -> None:
     assert "total_amount" not in saved["nutrients"][0]
 
     # Batch feed log with save_as_recipe also saves one recipe and logs all targeted plants
-    batch_msg = ws_create_log.schema(
+    batch_msg = validator(
         {
             "id": 2,
             "type": f"{DOMAIN}/logs/create",
