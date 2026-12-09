@@ -4,6 +4,27 @@
 
 ---
 
+## 📚 Documentation Index
+
+Explore the per-module guides and architecture reference under `docs/`:
+
+| Guide | What It Covers |
+| --- | --- |
+| [Getting Started](docs/getting-started.md) | Installation (Marketplace, HACS, manual), first-run setup, sidebar navigation, and data storage |
+| [Plants & Grow Journal](docs/plants-and-journal.md) | Plant lifecycle stages, batch plant creation (1-100), multi-plant actions, Nutrient Presets, and charts |
+| [Environments, Lighting & DLI](docs/environments-lighting-dli.md) | Tent sensor bindings, Leaf VPD, automated light switch timers, PPFD/Lux sensors, and persisted DLI |
+| [Climate Control](docs/climate-control.md) | Day/Night profiles, stage climate recipes, `auto_vpd` & `auto_climate` closed-loop control, and thermal dimming |
+| [ESPHome MIMO Integration](docs/esphome_mimo.md) | Entity contract, setpoint sync, and starter ESPHome YAML for local MCU climate control |
+| [Fertigation & Automated Dosing](docs/fertigation-and-dosing.md) | Managed reservoirs, peristaltic pump banks, ordered batch mixing, Auto-pH/EC, P1/P2/P3 crop steering, and safety interlocks |
+| [Seedbank, Breeding & Harvest](docs/seedbank-breeding-harvest.md) | Strains & Breeders catalogue, seed vault, Pop Seeds, mother/clone lineage tree, pollen/crosses, pheno-hunts, and harvest archive |
+| [Energy & Cost Tracking](docs/energy-and-costs.md) | Power/energy sensors, dynamic tariffs, consumables/expenses log, Cost-per-Gram, and HA Energy Dashboard integration |
+| [Photos & Timelapses](docs/photos-and-timelapses.md) | Photo journal uploads, daily lights-on camera auto-snapshots, and on-demand GIF/WebP/MP4 timelapse rendering |
+| [Reminders & Automations](docs/reminders-and-automations.md) | Reminders, soil moisture triggers, HA Calendar & To-Do sync, full entities/services/events reference, and YAML recipes |
+| [Architecture Overview](docs/architecture.md) | Mermaid system architecture, live UI refresh sequence, automation control loops, and SQLite Schema v14 ER diagram |
+| [Testing & CI](docs/testing-and-ci.md) | GitHub Actions workflows, 20-file test suite inventory, local test commands, and repository conventions |
+
+---
+
 ## ✨ Features (`v1.6.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
@@ -267,4 +288,4 @@ action:
 ---
 
 ## 🗺️ Roadmap & Feedback
-All initial v1.x roadmap features are now shipped in **`v1.5.0`**! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).
+iGro **`v1.6.0`** ships the full v1.x feature set plus the Strains & Breeders Catalogue and Batch Plant Creation! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).
