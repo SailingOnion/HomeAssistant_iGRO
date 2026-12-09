@@ -105,6 +105,56 @@ export const NUTRIENT_UNITS = ["mL/L", "mL/gal", "g/L", "g/gal", "tsp/gal", "mL"
 
 export const ML_PER_US_GALLON = 3785.411784;
 
+export function buildInlineFeedRecipePayload({
+  recipeName,
+  fallbackTitle,
+  stage = null,
+  weekStart = null,
+  weekEnd = null,
+  ph = null,
+  ec = null,
+  ppm = null,
+  nutrients = [],
+  notes = null,
+} = {}) {
+  const cleanNutrients = (nutrients || [])
+    .filter((n) => n && String(n.name || "").trim())
+    .map((n) => ({
+      name: String(n.name).trim(),
+      amount: n.amount !== undefined && n.amount !== null ? String(n.amount).trim() : "",
+      unit: String(n.unit || "mL/L").trim() || "mL/L",
+    }));
+  if (!cleanNutrients.length) return null;
+
+  const parseOptInt = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const parsed = parseInt(v, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const parseOptFloat = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const parsed = parseFloat(v);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const name =
+    String(recipeName || "").trim() ||
+    String(fallbackTitle || "").trim() ||
+    "Feed Recipe";
+
+  return {
+    name,
+    stage: stage ? String(stage).trim() : null,
+    week_start: parseOptInt(weekStart),
+    week_end: parseOptInt(weekEnd),
+    target_ph: parseOptFloat(ph),
+    target_ec: parseOptFloat(ec),
+    target_ppm: parseOptFloat(ppm),
+    nutrients: cleanNutrients,
+    notes: notes ? String(notes).trim() : null,
+  };
+}
+
 export function scaleNutrientsForVolume(nutrients = [], waterVolumeMl = null) {
   const vol = parseFloat(waterVolumeMl);
   const hasVol = Number.isFinite(vol) && vol > 0;
@@ -452,13 +502,20 @@ export class IGroApi {
     return this.hass.callWS({ type: "igro/logs/list", ...filters });
   }
 
-  async createLog(data) {
-    return this.hass.callWS({ type: "igro/logs/create", data });
+  async createLog(data, { save_as_recipe = null } = {}) {
+    const payload = { type: "igro/logs/create", data };
+    if (save_as_recipe) payload.save_as_recipe = save_as_recipe;
+    return this.hass.callWS(payload);
   }
 
   async createBatchLog(
     data,
-    { plant_ids = null, environment_id = null, split_water_volume = false } = {}
+    {
+      plant_ids = null,
+      environment_id = null,
+      split_water_volume = false,
+      save_as_recipe = null,
+    } = {}
   ) {
     const payload = {
       type: "igro/logs/create",
@@ -467,6 +524,7 @@ export class IGroApi {
     };
     if (plant_ids?.length) payload.plant_ids = plant_ids;
     if (environment_id) payload.environment_id = environment_id;
+    if (save_as_recipe) payload.save_as_recipe = save_as_recipe;
     return this.hass.callWS(payload);
   }
 

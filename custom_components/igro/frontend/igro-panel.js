@@ -16,6 +16,7 @@ import {
   REMINDER_ACTION_META,
   SEED_TYPE_META,
   STAGE_META,
+  buildInlineFeedRecipePayload,
   computeBatchPlantNames,
   computeNextPlantName,
   downloadTextFile,
@@ -30,14 +31,14 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.6.0";
+} from "./api.js?v=1.7.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.6.0";
+} from "./charts.js?v=1.7.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
@@ -76,8 +77,8 @@ import {
   renderStrainModal,
   renderTakeClonesModal,
   renderTimelapseModal,
-} from "./modals.js?v=1.6.0";
-import { PANEL_STYLES } from "./styles.js?v=1.6.0";
+} from "./modals.js?v=1.7.0";
+import { PANEL_STYLES } from "./styles.js?v=1.7.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -115,6 +116,8 @@ class IGroPanel extends HTMLElement {
       vaultSeedType: "",
       vaultInStockOnly: false,
       catalogueSearch: "",
+      recipeSearch: "",
+      recipeStage: "",
     };
 
     this._state = {
@@ -482,6 +485,8 @@ class IGroPanel extends HTMLElement {
       mainHtml = this._renderGallery();
     } else if (this._tab === "fertigation") {
       mainHtml = this._renderFertigation(unit);
+    } else if (this._tab === "recipes") {
+      mainHtml = this._renderFeedRecipes();
     } else if (this._tab === "breeding") {
       mainHtml = this._renderBreeding();
     } else if (this._tab === "vault") {
@@ -591,6 +596,7 @@ class IGroPanel extends HTMLElement {
             <button class="nav-tab ${this._tab === "plants" ? "active" : ""}" data-tab="plants">🪴 Plants</button>
             <button class="nav-tab ${this._tab === "environments" ? "active" : ""}" data-tab="environments">⛺ Environments</button>
             <button class="nav-tab ${this._tab === "fertigation" ? "active" : ""}" data-tab="fertigation">💧 Fertigation</button>
+            <button class="nav-tab ${this._tab === "recipes" ? "active" : ""}" data-tab="recipes">🧪 Feed Recipes</button>
             <button class="nav-tab ${this._tab === "journal" ? "active" : ""}" data-tab="journal">📓 Journal</button>
             <button class="nav-tab ${this._tab === "gallery" ? "active" : ""}" data-tab="gallery">📷 Gallery</button>
             <button class="nav-tab ${this._tab === "vault" ? "active" : ""}" data-tab="vault">🌰 Vault</button>
@@ -1660,10 +1666,76 @@ class IGroPanel extends HTMLElement {
     `;
   }
 
+  _renderFeedRecipes() {
+    const presets = this._state.nutrient_presets || [];
+    const stages = this._state.meta?.stages || Object.keys(STAGE_META);
+    const search = (this._filters.recipeSearch || "").trim().toLowerCase();
+    const stageFilter = this._filters.recipeStage || "";
+
+    const filtered = presets.filter((pr) => {
+      if (stageFilter && pr.stage !== stageFilter) return false;
+      if (!search) return true;
+      const inName = (pr.name || "").toLowerCase().includes(search);
+      const inNotes = (pr.notes || "").toLowerCase().includes(search);
+      const inNutrients = (pr.nutrients || []).some((n) =>
+        (n.name || "").toLowerCase().includes(search)
+      );
+      return inName || inNotes || inNutrients;
+    });
+
+    return `
+      <div class="section-header" style="margin-top:0;">
+        <div>
+          <h2 class="section-title" style="margin:0;">🧪 Feed Recipes (${presets.length})</h2>
+          <div style="font-size:12px;color:var(--igro-text-muted);margin-top:2px;">
+            Save reusable nutrient mixes with target pH/EC/PPM, auto-scale for any bucket volume, or attach them to reservoirs for automatic fertigation logs.
+          </div>
+        </div>
+        <button class="btn btn-primary" id="btn-add-preset">+ New Feed Recipe</button>
+      </div>
+
+      ${
+        presets.length
+          ? `
+        <div class="filter-bar">
+          <input class="input" id="filter-recipe-search" placeholder="Search recipes or ingredients..." value="${escapeHtml(this._filters.recipeSearch || "")}" style="min-width:220px;" />
+          <select class="select" id="filter-recipe-stage">
+            <option value="">All Stages</option>
+            ${stages
+              .map(
+                (s) =>
+                  `<option value="${s}" ${stageFilter === s ? "selected" : ""}>${STAGE_META[s]?.label || formatOptionLabel(s)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+      `
+          : ""
+      }
+
+      ${
+        filtered.length
+          ? `<div class="grid-cards">${filtered.map((pr) => this._renderPresetCard(pr)).join("")}</div>`
+          : presets.length
+          ? `<div class="empty-state">
+              <div class="empty-state-emoji">🔍</div>
+              <h3>No matching feed recipes</h3>
+              <p>Try clearing your search or stage filter.</p>
+            </div>`
+          : `<div class="empty-state">
+              <div class="empty-state-emoji">🧪</div>
+              <h3>No feed recipes saved yet</h3>
+              <p>Create reusable nutrient mixes (e.g. Veg Week 2-4 Base) with target pH/EC and auto-scale dosages for any bucket volume - or check "Save as Feed Recipe" right inside any Feed Log.</p>
+              <button class="btn btn-primary" id="btn-empty-preset">+ Create First Feed Recipe</button>
+            </div>`
+      }
+    `;
+  }
+
   _renderPresetCard(pr) {
     const weekLabel =
       pr.week_start || pr.week_end
-        ? `Wk ${pr.week_start ?? 1}${pr.week_end && pr.week_end !== pr.week_start ? `–${pr.week_end}` : ""}`
+        ? `Wk ${pr.week_start ?? 1}${pr.week_end && pr.week_end !== pr.week_start ? `-${pr.week_end}` : ""}`
         : null;
     const nutrients = Array.isArray(pr.nutrients) ? pr.nutrients : [];
     return `
@@ -1678,8 +1750,8 @@ class IGroPanel extends HTMLElement {
               </div>
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="btn btn-sm" data-edit-preset="${escapeHtml(pr.id)}" title="Edit preset">✏️</button>
-              <button class="btn btn-sm btn-danger" data-delete-preset="${escapeHtml(pr.id)}" title="Delete preset">🗑</button>
+              <button class="btn btn-sm" data-edit-preset="${escapeHtml(pr.id)}" title="Edit feed recipe">✏️</button>
+              <button class="btn btn-sm btn-danger" data-delete-preset="${escapeHtml(pr.id)}" title="Delete feed recipe">🗑</button>
             </div>
           </div>
 
@@ -1777,7 +1849,7 @@ class IGroPanel extends HTMLElement {
 
     const headerAction =
       this._journalSubTab === "presets"
-        ? `<button class="btn btn-primary" id="btn-add-preset">+ New Preset</button>`
+        ? `<button class="btn btn-primary" id="btn-add-preset">+ New Feed Recipe</button>`
         : this._journalSubTab === "reminders"
         ? `<button class="btn btn-primary" id="btn-add-reminder">+ New Reminder</button>`
         : `<button class="btn btn-primary" id="btn-add-log-2">+ New Entry</button>`;
@@ -1788,9 +1860,9 @@ class IGroPanel extends HTMLElement {
         ? `<div class="grid-cards">${presets.map((pr) => this._renderPresetCard(pr)).join("")}</div>`
         : `<div class="empty-state">
             <div class="empty-state-emoji">🧪</div>
-            <h3>No nutrient presets saved yet</h3>
-            <p>Save reusable nutrient recipes (e.g. Veg Week 2–4 Base) with target pH/EC and auto-scale dosages for any bucket volume.</p>
-            <button class="btn btn-primary" id="btn-empty-preset">+ Create First Preset</button>
+            <h3>No feed recipes saved yet</h3>
+            <p>Save reusable nutrient recipes (e.g. Veg Week 2-4 Base) with target pH/EC and auto-scale dosages for any bucket volume.</p>
+            <button class="btn btn-primary" id="btn-empty-preset">+ Create First Feed Recipe</button>
           </div>`;
     } else if (this._journalSubTab === "reminders") {
       bodyHtml = reminders.length
@@ -1835,7 +1907,7 @@ class IGroPanel extends HTMLElement {
         <div class="nav-tabs">
           <button class="nav-tab ${this._journalSubTab === "logs" ? "active" : ""}" data-journal-subtab="logs">📓 Activity Log</button>
           <button class="nav-tab ${this._journalSubTab === "reminders" ? "active" : ""}" data-journal-subtab="reminders">⏰ Reminders (${activeRemCount})</button>
-          <button class="nav-tab ${this._journalSubTab === "presets" ? "active" : ""}" data-journal-subtab="presets">🧪 Nutrient Presets (${presets.length})</button>
+          <button class="nav-tab ${this._journalSubTab === "presets" ? "active" : ""}" data-journal-subtab="presets">🧪 Feed Recipes (${presets.length})</button>
         </div>
         ${headerAction}
       </div>
@@ -1957,7 +2029,8 @@ class IGroPanel extends HTMLElement {
             }
             <button class="btn btn-danger btn-sm" id="btn-global-estop">🛑 E-STOP</button>
           </div>`
-        : `<div style="display:flex;gap:8px;">
+        : `<div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" data-open-recipes-tab="1">🧪 Feed Recipes</button>
             <button class="btn btn-primary" id="btn-add-reservoir">+ Add Reservoir</button>
             <button class="btn btn-danger" id="btn-global-estop">🛑 E-STOP ALL</button>
           </div>`;
@@ -1984,6 +2057,7 @@ class IGroPanel extends HTMLElement {
                           <span class="badge ${statusCls}">${escapeHtml((r.status || "idle").replace("_", " ").toUpperCase())}</span>
                           <span class="badge badge-muted">${r.capacity_l}L</span>
                           ${r.environment_name ? `<span class="badge badge-muted">⛺ ${escapeHtml(r.environment_name)}</span>` : ""}
+                          ${r.last_preset_name ? `<span class="badge badge-info">🧪 ${escapeHtml(r.last_preset_name)}</span>` : ""}
                           ${r.auto_trim_enabled ? `<span class="badge badge-info">🎯 Auto-Trim ON</span>` : ""}
                           ${r.leak_detected ? `<span class="badge badge-danger">🚨 LEAK!</span>` : ""}
                           ${r.low_level ? `<span class="badge badge-danger">⚠️ Low Level</span>` : ""}
@@ -3358,18 +3432,47 @@ class IGroPanel extends HTMLElement {
       });
     });
 
+    root.querySelectorAll("[data-open-recipes-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._modal = null;
+        this._tab = "recipes";
+        this._render();
+      });
+    });
+
+    root.querySelectorAll("[data-open-new-recipe-from-mix]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._modal = { type: "preset", data: null };
+        this._render();
+      });
+    });
+
+    root.getElementById("filter-recipe-search")?.addEventListener("input", (e) => {
+      this._filters.recipeSearch = e.target.value;
+      this._render();
+      const inp = this.shadowRoot.getElementById("filter-recipe-search");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+    root.getElementById("filter-recipe-stage")?.addEventListener("change", (e) => {
+      this._filters.recipeStage = e.target.value;
+      this._render();
+    });
+
     root.querySelectorAll("[data-delete-preset]").forEach((el) => {
       el.addEventListener("click", () => {
         const pr = (this._state.nutrient_presets || []).find((p) => p.id === el.dataset.deletePreset);
         if (!pr) return;
         this._openConfirm({
-          title: "🗑 Delete Nutrient Preset",
-          message: `Delete nutrient preset "${pr.name}"?`,
-          confirmLabel: "Delete Preset",
+          title: "🗑 Delete Feed Recipe",
+          message: `Delete feed recipe "${pr.name}"?`,
+          confirmLabel: "Delete Recipe",
           onConfirm: async () => {
             await this._api.deletePreset(pr.id);
             await this._refreshState();
-            this._showToast(`Deleted preset "${pr.name}"`);
+            this._showToast(`Deleted feed recipe "${pr.name}"`);
           },
         });
       });
@@ -5264,20 +5367,40 @@ class IGroPanel extends HTMLElement {
       const form = root.getElementById("log-form");
       const volVal = form?.querySelector("[name='water_volume_ml']")?.value || "";
       const plantSel = form?.querySelector("[name='plant_id']")?.value || "";
+      const dtVal = form?.querySelector("[name='logged_at']")?.value || "";
+      const stVal = form?.querySelector("[name='status']")?.value || "completed";
       this._modal.data = {
         ...this._modal.data,
         plant_id: plantSel,
         log_type: "feed",
         preset_id: pr.id,
         title: pr.name,
+        logged_at_local: dtVal,
+        status: stVal,
         water_volume_ml: volVal !== "" ? parseFloat(volVal) : null,
         ph: pr.target_ph,
         ec: pr.target_ec,
         ppm: pr.target_ppm,
         nutrients: (pr.nutrients || []).map((n) => ({ ...n })),
         notes: pr.notes || "",
+        save_as_recipe: false,
       };
       this._render();
+    });
+
+    root.getElementById("log-save-as-recipe")?.addEventListener("change", (e) => {
+      const box = root.getElementById("save-as-recipe-fields");
+      const nameInput = root.getElementById("log-recipe-name");
+      if (box) box.style.display = e.target.checked ? "grid" : "none";
+      if (e.target.checked && nameInput) {
+        nameInput.required = true;
+        if (!nameInput.value.trim()) {
+          const titleVal = root.querySelector("#log-form [name='title']")?.value?.trim();
+          if (titleVal) nameInput.value = titleVal;
+        }
+      } else if (nameInput) {
+        nameInput.required = false;
+      }
     });
 
     root.querySelector("[data-add-nutrient]")?.addEventListener("click", () => {
@@ -5364,6 +5487,30 @@ class IGroPanel extends HTMLElement {
         data.nutrients = [];
       }
 
+      let saveAsRecipe = null;
+      if (
+        !this._modal.data?.id &&
+        data.log_type === "feed" &&
+        fd.get("save_as_recipe") !== null
+      ) {
+        saveAsRecipe = buildInlineFeedRecipePayload({
+          recipeName: fd.get("recipe_name"),
+          fallbackTitle: data.title,
+          stage: fd.get("recipe_stage"),
+          weekStart: fd.get("recipe_week_start"),
+          weekEnd: fd.get("recipe_week_end"),
+          ph: data.ph,
+          ec: data.ec,
+          ppm: data.ppm,
+          nutrients: rawNutrients,
+          notes: data.notes,
+        });
+        if (!saveAsRecipe) {
+          this._showToast("Add at least one nutrient ingredient to save a Feed Recipe", true);
+          return;
+        }
+      }
+
       try {
         if (this._modal.data?.id) {
           await this._api.updateLog(this._modal.data.id, data);
@@ -5377,13 +5524,24 @@ class IGroPanel extends HTMLElement {
             plant_ids: this._modal.data.batch_plant_ids || null,
             environment_id: this._modal.data.batch_environment_id || null,
             split_water_volume: splitVol,
+            save_as_recipe: saveAsRecipe,
           });
           this._selectedPlantIds.clear();
           this._multiSelectMode = false;
-          this._showToast(`Logged action for ${res?.count ?? 0} plants!`);
+          this._showToast(
+            res?.saved_preset
+              ? `Logged for ${res?.count ?? 0} plants & saved recipe "${res.saved_preset.name}"!`
+              : `Logged action for ${res?.count ?? 0} plants!`
+          );
         } else {
-          await this._api.createLog(data);
-          this._showToast(data.status === "planned" ? "Planned entry scheduled!" : "Journal entry saved!");
+          const res = await this._api.createLog(data, { save_as_recipe: saveAsRecipe });
+          this._showToast(
+            res?.saved_preset
+              ? `Journal entry & Feed Recipe "${res.saved_preset.name}" saved!`
+              : data.status === "planned"
+              ? "Planned entry scheduled!"
+              : "Journal entry saved!"
+          );
         }
         this._modal = null;
         await this._refreshState();
@@ -5392,7 +5550,7 @@ class IGroPanel extends HTMLElement {
       }
     });
 
-    // Nutrient Preset form submit
+    // Feed Recipe (Nutrient Preset) form submit
     root.getElementById("preset-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const form = e.target;
@@ -5415,10 +5573,10 @@ class IGroPanel extends HTMLElement {
       try {
         if (this._modal.data?.id) {
           await this._api.updatePreset(this._modal.data.id, data);
-          this._showToast("Nutrient preset updated!");
+          this._showToast("Feed recipe updated!");
         } else {
           await this._api.createPreset(data);
-          this._showToast("Nutrient preset created!");
+          this._showToast("Feed recipe created!");
         }
         this._modal = null;
         await this._refreshState();

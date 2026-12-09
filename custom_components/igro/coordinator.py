@@ -1354,6 +1354,7 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "auto_trim_enabled": bool(r.get("auto_trim_enabled")),
                 "auto_ro_topoff": bool(r.get("auto_ro_topoff")),
                 "environment_name": env_name_map.get(r.get("environment_id") or ""),
+                "last_preset_name": preset_name_map.get(r.get("last_preset_id") or ""),
                 "ph": round(ph_val, 2) if ph_val is not None else None,
                 "ec": round(ec_val, 2) if ec_val is not None else None,
                 "water_temp_c": water_temp_c,

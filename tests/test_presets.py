@@ -6,6 +6,9 @@ import asyncio
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -13,7 +16,9 @@ from custom_components.igro.calculations import (
     scale_nutrients_for_volume,
     suggest_presets_for_plant,
 )
+from custom_components.igro.const import DOMAIN
 from custom_components.igro.database import IGroDatabase
+from custom_components.igro.websocket_api import ws_create_log
 
 
 def test_scale_nutrients_for_volume() -> None:
@@ -107,3 +112,129 @@ def test_database_nutrient_presets_crud() -> None:
             assert await db.async_get_nutrient_preset(created["id"]) is None
 
     asyncio.run(_run())
+
+
+@pytest.mark.asyncio
+async def test_ws_create_log_inline_save_as_recipe(tmp_path: Path) -> None:
+    """Logging a feed with save_as_recipe creates both journal log(s) and a Feed Recipe (#42)."""
+    db = IGroDatabase(tmp_path / "igro.db")
+    await db.async_initialize()
+    p1 = await db.async_create_plant({"name": "Northern Lights #1", "stage": "flowering"})
+    p2 = await db.async_create_plant({"name": "Northern Lights #2", "stage": "flowering"})
+
+    class _FakeBus:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict[str, Any]]] = []
+
+        def async_fire(self, event_type: str, event_data: dict[str, Any]) -> None:
+            self.events.append((event_type, event_data))
+
+    class _FakeCoordinator:
+        def __init__(self) -> None:
+            self.db = db
+            self.data: dict[str, Any] = {"plants": {p1["id"]: p1, p2["id"]: p2}}
+            self.refreshes = 0
+
+        async def async_refresh(self) -> None:
+            self.refreshes += 1
+
+        def get_environment_readings_for_plant(self, plant_id: str | None) -> dict[str, Any]:
+            return {"temp_c": 24.5, "humidity": 50.0, "vpd_kpa": 1.25}
+
+    class _FakeConnection:
+        def __init__(self) -> None:
+            self.results: list[tuple[int, dict[str, Any]]] = []
+            self.errors: list[tuple[int, str, str]] = []
+
+        def send_result(self, msg_id: int, payload: dict[str, Any]) -> None:
+            self.results.append((msg_id, payload))
+
+        def send_error(self, msg_id: int, code: str, message: str) -> None:
+            self.errors.append((msg_id, code, message))
+
+    class _FakeHass:
+        def __init__(self, coord: _FakeCoordinator) -> None:
+            self.data = {DOMAIN: {"coordinator": coord}}
+            self.bus = _FakeBus()
+
+    coord = _FakeCoordinator()
+    hass = _FakeHass(coord)
+    conn = _FakeConnection()
+
+    handler = ws_create_log
+    while hasattr(handler, "__wrapped__"):
+        handler = handler.__wrapped__
+
+    # Validate voluptuous schema accepts save_as_recipe
+    raw_nutrients = [
+        {"name": "Bloom A", "amount": "3", "unit": "mL/L"},
+        {"name": "Cal-Mag", "amount": "1.5", "unit": "mL/L"},
+    ]
+    scaled_nutrients = scale_nutrients_for_volume(raw_nutrients, 4000)
+
+    msg = ws_create_log.schema(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/logs/create",
+            "data": {
+                "plant_id": p1["id"],
+                "log_type": "feed",
+                "title": "Week 4 Bloom Feed",
+                "water_volume_ml": 4000,
+                "ph": 6.0,
+                "ec": 1.8,
+                "nutrients": scaled_nutrients,
+                "notes": "Mix Cal-Mag first",
+            },
+            "save_as_recipe": {
+                "name": "Flower Wk 4 Recipe",
+                "stage": "flowering",
+                "week_start": 4,
+                "week_end": 5,
+                "nutrients": raw_nutrients,
+            },
+        }
+    )
+    await handler(hass, conn, msg)
+    assert not conn.errors
+    assert coord.refreshes == 1
+
+    _, result = conn.results[-1]
+    assert result["count"] == 1
+    assert result["log"]["nutrients"][0]["total_amount"] == 12.0
+    saved = result["saved_preset"]
+    assert saved is not None
+    assert saved["name"] == "Flower Wk 4 Recipe"
+    assert saved["stage"] == "flowering"
+    assert saved["target_ph"] == 6.0
+    assert saved["target_ec"] == 1.8
+    # Saved recipe must preserve unscaled per-liter dosages
+    assert saved["nutrients"][0]["amount"] == "3"
+    assert saved["nutrients"][0]["unit"] == "mL/L"
+    assert "total_amount" not in saved["nutrients"][0]
+
+    # Batch feed log with save_as_recipe also saves one recipe and logs all targeted plants
+    batch_msg = ws_create_log.schema(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/logs/create",
+            "plant_ids": [p1["id"], p2["id"]],
+            "split_water_volume": True,
+            "data": {
+                "log_type": "feed",
+                "title": "Batch Flush",
+                "water_volume_ml": 4000,
+                "nutrients": scaled_nutrients,
+            },
+            "save_as_recipe": {
+                "name": "Batch Bloom Recipe",
+                "nutrients": raw_nutrients,
+            },
+        }
+    )
+    await handler(hass, conn, batch_msg)
+    _, batch_result = conn.results[-1]
+    assert batch_result["count"] == 2
+    assert batch_result["saved_preset"]["name"] == "Batch Bloom Recipe"
+    all_presets = await db.async_list_nutrient_presets()
+    assert len(all_presets) == 2

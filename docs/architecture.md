@@ -1,6 +1,6 @@
 # iGro System Architecture
 
-This document outlines the internal architecture, data flow, control loops, and SQLite schema of **iGro** (`v1.6.0`). All diagrams are rendered natively with Mermaid on GitHub.
+This document outlines the internal architecture, data flow, control loops, and SQLite schema of **iGro** (`v1.7.0`). All diagrams are rendered natively with Mermaid on GitHub.
 
 ---
 
@@ -42,7 +42,7 @@ flowchart TD
     end
 
     subgraph STORAGE["Local Persistence (Zero External DB)"]
-        DB["database.py -> /config/igro.db (SQLite WAL, Schema v14)"]
+        DB["database.py -> /config/igro.db (SQLite WAL, Schema v15)"]
         MEDIA["/config/igro_media/ (Photos & timelapses/ with Per-Item Access Tokens)"]
     end
 
@@ -145,7 +145,7 @@ flowchart LR
 
 ---
 
-## 3. SQLite Database Schema (`igro.db`, Schema v14)
+## 3. SQLite Database Schema (`igro.db`, Schema v15)
 
 All tables use additive migrations in `IGroDatabase._initialize_sync()` so upgrading from any older iGro version preserves user data safely.
 
@@ -181,6 +181,7 @@ erDiagram
 
     harvests ||--o{ curing_logs : "jar RH & burps"
     nutrient_presets ||--o{ reminders : "auto-log recipe"
+    nutrient_presets ||--o{ reservoirs : "active feed recipe"
 
     pollen_batches ||--o{ breeding_crosses : "pollen donor"
     breeding_crosses ||--o{ pheno_hunts : "evaluated by"

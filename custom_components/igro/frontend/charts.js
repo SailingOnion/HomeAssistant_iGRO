@@ -2,7 +2,7 @@
  * Zero-dependency responsive SVG charting helpers for iGro analytics.
  */
 
-import { STAGE_META, escapeHtml } from "./api.js?v=1.6.0";
+import { STAGE_META, escapeHtml } from "./api.js?v=1.7.0";
 
 function fmtTickDate(tsMs, spanMs) {
   const d = new Date(tsMs);

@@ -25,7 +25,7 @@ Explore the per-module guides and architecture reference under `docs/`:
 
 ---
 
-## ✨ Features (`v1.6.0`)
+## ✨ Features (`v1.7.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -95,10 +95,11 @@ Explore the per-module guides and architecture reference under `docs/`:
 - **Automatic Cost-Per-Gram & Yield Efficiency**: Allocates daily tent energy across active plants by active days and computes **allocated kWh**, **electricity cost**, **consumables cost**, **total grow cost**, **Cost / Gram**, and **g / kWh** on Environment cards, Plant profiles, Harvest Archive cards, Grow Cycles, and exported Markdown/JSON reports.
 - Native `sensor.<env>_energy` (`total_increasing`, `kWh`) is directly compatible with the **Home Assistant Energy Dashboard**.
 
-### 📓 Grow Journal, Nutrient Presets & Auto-Scaling
+### 📓 Grow Journal, 🧪 Feed Recipes & Auto-Scaling
+- **Dedicated `🧪 Feed Recipes` Tab & Inline Save-as-Recipe**: Manage reusable feeding recipes with search and stage filters directly from the top navigation bar (and quick links in Fertigation and Log Feed modals), or check **💾 Save these ingredients as a reusable Feed Recipe** inside any Feed Log modal to capture your mix on the fly.
 - Log **Watering**, **Feeding (Nutrients)**, **Training (LST, Topping, FIM, SCROG, Mainlining, etc.)**, **Defoliation**, **Measurements (Height)**, **Transplant**, **Flush**, **Pest/Issue**, **Pollination**, **Reversal (STS/CS)**, and **Notes**.
 - **Backdated & Planned Entries**: Log retrospective entries with custom timestamps or schedule upcoming planned actions with one-tap **Done** completion.
-- **Nutrient Preset Recipes & Multi-Week Schedules**: Save reusable feeding recipes scoped by stage & week range (with target pH/EC/PPM and mixing notes), get stage/week-matched preset recommendations per plant, and auto-scale dosages (`mL/L`, `mL/gal`, `g/L`, `g/gal`, `tsp/gal`) live for any bucket volume.
+- **Stage/Week Recommendations & Auto-Scaling**: Scope Feed Recipes by stage & week range (with target pH/EC/PPM and mixing notes), get `⭐` recommendations per plant, and auto-scale dosages (`mL/L`, `mL/gal`, `g/L`, `g/gal`, `tsp/gal`) live for any bucket volume.
 - Automatically snapshots the tent's live Temperature, Humidity, and VPD onto current journal entries.
 
 ### ⏰ Reminders & Schedules (HA Calendar & To-Do Integration)
@@ -118,7 +119,7 @@ Explore the per-module guides and architecture reference under `docs/`:
   - Supports **Dedicated Per-Plant Pumps**, **Shared Master Pump + Per-Plant Solenoid Valves** (safe valve-open-before-pump / pump-off-before-valve-close sequencing), and **ESPHome max-on hardware watchdog** sync.
   - **Crop Steering (P1 / P2 / P3)** high-frequency scheduling (P1 morning ramp shots, P2 daytime maintenance spacing, P3 overnight dryback cutoff), **Interval**, **Fixed Clock Times**, and **Soil Moisture Trigger** (with cooldown).
   - **Flood & Hardware Safety Interlocks**: Max single-shot duration cap, max daily total volume cap, low-level dry-run protection, leak-detector kill-switch, and global **🛑 Emergency Stop** button & service.
-  - Automatically logs every completed automated feed shot to the plant's Grow Journal with calculated mL and live reservoir pH/EC.
+  - Automatically logs every completed automated feed shot to the plant's Grow Journal with calculated mL, live reservoir pH/EC, and volume-scaled nutrient ingredients from the reservoir's active/last-mixed Feed Recipe.
 
 ### 🧬 Breeding Program, Pollen Vault, Pedigree Tree & Pheno-Hunts
 - **Pollen Vault**: Track stored male and STS/Colloidal Silver reversed pollen batches with donor plant/strain, collection date, freezer storage method & location, and viability status.
@@ -288,4 +289,4 @@ action:
 ---
 
 ## 🗺️ Roadmap & Feedback
-iGro **`v1.6.0`** ships the full v1.x feature set plus the Strains & Breeders Catalogue and Batch Plant Creation! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).
+iGro **`v1.7.0`** ships the full v1.x feature set, Strains & Breeders Catalogue, Batch Plant Creation, and the prominent Feed Recipes & recipe-enriched auto-fertigation workflow! Found a bug or have an idea for a new feature? Open an issue on [GitHub Issues](https://github.com/SailingOnion/HomeAssistant_iGRO/issues).
