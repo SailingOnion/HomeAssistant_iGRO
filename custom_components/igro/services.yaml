@@ -193,11 +193,11 @@ capture_photo:
 
 create_plant:
   name: Create plant
-  description: Add a new plant to iGro.
+  description: Add a new plant to iGro (if name is omitted, automatically names it '<Strain> #<N>').
   fields:
     name:
       name: Name
-      required: true
+      description: Optional custom plant name (defaults to '<Strain> #<N>' when omitted).
       selector:
         text:
     strain:

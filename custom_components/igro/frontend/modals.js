@@ -16,6 +16,7 @@ import {
   SEED_TYPE_META,
   STAGE_META,
   TRAINING_METHODS,
+  computeNextPlantName,
   escapeHtml,
   formatDateTime,
   formatFileSize,
@@ -23,8 +24,8 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   toLocalDatetimeInput,
-} from "./api.js?v=1.5.2";
-import { renderLineChartSvg } from "./charts.js?v=1.5.2";
+} from "./api.js?v=1.6.0";
+import { renderLineChartSvg } from "./charts.js?v=1.6.0";
 
 function entityCheckListHtml(entities = [], selected = [], fieldName, emptyLabel) {
   const selSet = new Set(selected || []);
@@ -69,6 +70,75 @@ function entityOptionsHtml(entities = [], selected = "", placeholder = "None") {
   return opts.join("");
 }
 
+function strainSelectFieldHtml(
+  strains = [],
+  selectedName = "",
+  fieldName = "strain",
+  emptyLabel = "Select strain..."
+) {
+  const cleanSel = (selectedName || "").trim();
+  const hasMatch =
+    cleanSel &&
+    strains.some((s) => (s.name || "").toLowerCase() === cleanSel.toLowerCase());
+  const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
+  for (const s of strains) {
+    const sel =
+      cleanSel && (s.name || "").toLowerCase() === cleanSel.toLowerCase()
+        ? "selected"
+        : "";
+    const metaLabel = s.breeder_name ? ` (${s.breeder_name})` : "";
+    opts.push(
+      `<option value="${escapeHtml(s.name)}" data-breeder="${escapeHtml(s.breeder_name || "")}" data-plant-type="${escapeHtml(s.plant_type || "")}" data-flower-days="${s.expected_flower_days ?? ""}" ${sel}>${escapeHtml(s.name)}${escapeHtml(metaLabel)}</option>`
+    );
+  }
+  if (cleanSel && !hasMatch) {
+    opts.push(
+      `<option value="${escapeHtml(cleanSel)}" selected>${escapeHtml(cleanSel)}</option>`
+    );
+  }
+  opts.push(`<option value="__new__">+ Add new strain...</option>`);
+  return `
+    <select class="select" name="${escapeHtml(fieldName)}" data-catalogue-select="strain">
+      ${opts.join("")}
+    </select>
+    <input class="input" name="${escapeHtml(fieldName)}_custom" data-catalogue-custom="strain" placeholder="Enter new strain name..." style="display:none;margin-top:6px;" />
+  `;
+}
+
+function breederSelectFieldHtml(
+  breeders = [],
+  selectedName = "",
+  fieldName = "breeder",
+  emptyLabel = "Select breeder..."
+) {
+  const cleanSel = (selectedName || "").trim();
+  const hasMatch =
+    cleanSel &&
+    breeders.some((b) => (b.name || "").toLowerCase() === cleanSel.toLowerCase());
+  const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
+  for (const b of breeders) {
+    const sel =
+      cleanSel && (b.name || "").toLowerCase() === cleanSel.toLowerCase()
+        ? "selected"
+        : "";
+    opts.push(
+      `<option value="${escapeHtml(b.name)}" ${sel}>${escapeHtml(b.name)}</option>`
+    );
+  }
+  if (cleanSel && !hasMatch) {
+    opts.push(
+      `<option value="${escapeHtml(cleanSel)}" selected>${escapeHtml(cleanSel)}</option>`
+    );
+  }
+  opts.push(`<option value="__new__">+ Add new breeder...</option>`);
+  return `
+    <select class="select" name="${escapeHtml(fieldName)}" data-catalogue-select="breeder">
+      ${opts.join("")}
+    </select>
+    <input class="input" name="${escapeHtml(fieldName)}_custom" data-catalogue-custom="breeder" placeholder="Enter new breeder name..." style="display:none;margin-top:6px;" />
+  `;
+}
+
 export function renderPlantModal(plant, state, haEntities) {
   const isEdit = Boolean(plant?.id);
   const meta = state.meta || {};
@@ -76,6 +146,11 @@ export function renderPlantModal(plant, state, haEntities) {
   const plantTypes = meta.plant_types || ["photoperiod", "autoflower", "clone", "vegetable", "herb", "houseplant", "other"];
   const mediums = meta.mediums || ["soil", "coco", "hydroponic", "dwc", "living_soil", "rockwool", "other"];
   const startDate = (plant?.started_at || new Date().toISOString()).slice(0, 10);
+  const strains = state.strains || [];
+  const breeders = state.breeders || [];
+  const autoNameHint = isEdit
+    ? "e.g. Northern Lights #1"
+    : `Auto: ${computeNextPlantName(plant?.strain || "Northern Lights", state.plants || [])}`;
 
   return `
     <div class="modal-backdrop" data-close-modal="1">
@@ -87,17 +162,17 @@ export function renderPlantModal(plant, state, haEntities) {
         <form id="plant-form">
           <div class="modal-body">
             <div class="form-grid">
-              <div class="form-field full">
-                <label class="form-label">Plant Name *</label>
-                <input class="input" name="name" required placeholder="e.g. Northern Lights #1" value="${escapeHtml(plant?.name || "")}" />
-              </div>
               <div class="form-field">
                 <label class="form-label">Strain / Cultivar</label>
-                <input class="input" name="strain" placeholder="e.g. Northern Lights" value="${escapeHtml(plant?.strain || "")}" />
+                ${strainSelectFieldHtml(strains, plant?.strain || "", "strain", "Select strain...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Breeder / Source</label>
-                <input class="input" name="breeder" placeholder="e.g. Sensi Seeds" value="${escapeHtml(plant?.breeder || "")}" />
+                ${breederSelectFieldHtml(breeders, plant?.breeder || "", "breeder", "Select breeder...")}
+              </div>
+              <div class="form-field full">
+                <label class="form-label">${isEdit ? "Plant Name *" : "Plant Name (optional - defaults to Strain #N)"}</label>
+                <input class="input" name="name" id="plant-name-input" ${isEdit ? "required" : ""} placeholder="${escapeHtml(autoNameHint)}" value="${escapeHtml(plant?.name || "")}" />
               </div>
               <div class="form-field">
                 <label class="form-label">Plant Type</label>
@@ -1400,7 +1475,7 @@ export function renderPollenModal(batch, state) {
               </div>
               <div class="form-field">
                 <label class="form-label">Donor Strain / Cultivar</label>
-                <input class="input" name="donor_strain" placeholder="Auto from plant or enter name" value="${escapeHtml(batch?.donor_strain || "")}" />
+                ${strainSelectFieldHtml(state.strains || [], batch?.donor_strain || "", "donor_strain", "Auto from plant / Select strain...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Donor Type</label>
@@ -1775,11 +1850,11 @@ export function renderPhenoHuntModal(hunt, state) {
               </div>
               <div class="form-field">
                 <label class="form-label">Strain</label>
-                <input class="input" name="strain" placeholder="e.g. Northern Haze F1" value="${escapeHtml(hunt?.strain || "")}" />
+                ${strainSelectFieldHtml(state.strains || [], hunt?.strain || "", "strain", "Select strain...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Breeder</label>
-                <input class="input" name="breeder" placeholder="e.g. Homebred / Sensi" value="${escapeHtml(hunt?.breeder || "")}" />
+                ${breederSelectFieldHtml(state.breeders || [], hunt?.breeder || "", "breeder", "Select breeder...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Start Date</label>
@@ -2590,10 +2665,12 @@ export function renderEnvClimateHistoryModal({ env, rangeHours = 24, loading = f
   `;
 }
 
-export function renderSeedBatchModal(batch) {
+export function renderSeedBatchModal(batch, state = {}) {
   const isEdit = Boolean(batch?.id);
   const seedTypes = Object.entries(SEED_TYPE_META);
   const purchaseDate = (batch?.purchased_at || "").slice(0, 10);
+  const strains = state.strains || [];
+  const breeders = state.breeders || [];
 
   return `
     <div class="modal-backdrop" data-close-modal="1">
@@ -2605,13 +2682,13 @@ export function renderSeedBatchModal(batch) {
         <form id="seed-batch-form">
           <div class="modal-body">
             <div class="form-grid">
-              <div class="form-field full">
-                <label class="form-label">Strain / Pack Name *</label>
-                <input class="input" name="name" required placeholder="e.g. Apple Fritter x Kush Mints" value="${escapeHtml(batch?.name || "")}" />
+              <div class="form-field">
+                <label class="form-label">Strain / Cultivar *</label>
+                ${strainSelectFieldHtml(strains, batch?.name || "", "name", "Select strain...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Breeder / Seedbank</label>
-                <input class="input" name="breeder" placeholder="e.g. Humboldt Seed Co." value="${escapeHtml(batch?.breeder || "")}" />
+                ${breederSelectFieldHtml(breeders, batch?.breeder || "", "breeder", "Select breeder...")}
               </div>
               <div class="form-field">
                 <label class="form-label">Seed Type</label>
@@ -3542,6 +3619,105 @@ export function renderTimelapseModal(defaults = {}, state = {}) {
             <button type="submit" class="btn btn-primary" ${generating || !hasAnyEncoder ? "disabled" : ""}>
               ${generating ? "⏳ Rendering Timelapse..." : result ? "🔄 Re-Generate Timelapse" : "🎬 Generate Timelapse"}
             </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderBreederModal(breeder) {
+  const isEdit = Boolean(breeder?.id);
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:480px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">${isEdit ? "✏️ Edit Breeder" : "🏷 Add Breeder to Catalogue"}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="breeder-form">
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="form-field full">
+                <label class="form-label">Breeder Name *</label>
+                <input class="input" name="name" required placeholder="e.g. Sensi Seeds" value="${escapeHtml(breeder?.name || "")}" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Website (optional)</label>
+                <input class="input" name="website" placeholder="https://..." value="${escapeHtml(breeder?.website || "")}" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Specialty, region, favorite lines...">${escapeHtml(breeder?.notes || "")}</textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? "Save Breeder" : "Add Breeder"}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderStrainModal(strain, state = {}) {
+  const isEdit = Boolean(strain?.id);
+  const breeders = state.breeders || [];
+  const plantTypes = state.meta?.plant_types || [
+    "photoperiod",
+    "autoflower",
+    "clone",
+    "vegetable",
+    "herb",
+    "houseplant",
+    "other",
+  ];
+  return `
+    <div class="modal-backdrop" data-close-modal="1">
+      <div class="modal" style="max-width:540px;" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">${isEdit ? "✏️ Edit Strain" : "🌿 Add Strain to Catalogue"}</h3>
+          <button class="btn btn-icon btn-sm" data-close-modal="1">✕</button>
+        </div>
+        <form id="strain-form">
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="form-field full">
+                <label class="form-label">Strain / Cultivar Name *</label>
+                <input class="input" name="name" required placeholder="e.g. Northern Lights" value="${escapeHtml(strain?.name || "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Breeder</label>
+                <select class="select" name="breeder_id">
+                  <option value="">Unspecified</option>
+                  ${breeders.map((b) => `<option value="${escapeHtml(b.id)}" ${strain?.breeder_id === b.id ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Default Plant Type</label>
+                <select class="select" name="plant_type">
+                  ${plantTypes.map((t) => `<option value="${t}" ${(strain?.plant_type || "photoperiod") === t ? "selected" : ""}>${escapeHtml(formatOptionLabel(t))}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Expected Flower Days</label>
+                <input class="input" type="number" min="1" max="365" name="expected_flower_days" placeholder="e.g. 56" value="${strain?.expected_flower_days ?? ""}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Lineage / Parents</label>
+                <input class="input" name="lineage" placeholder="e.g. Afghani x Thai" value="${escapeHtml(strain?.lineage || "")}" />
+              </div>
+              <div class="form-field full">
+                <label class="form-label">Notes</label>
+                <textarea class="textarea" name="notes" placeholder="Aroma, stretch, feeding sensitivity...">${escapeHtml(strain?.notes || "")}</textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-close-modal="1">Cancel</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? "Save Strain" : "Add Strain"}</button>
           </div>
         </form>
       </div>

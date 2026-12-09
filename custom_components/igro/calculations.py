@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import math
+import re
 from typing import Any
 
 from .const import (
@@ -1406,3 +1407,26 @@ def evaluate_dli_status(
         return VPD_STATUS_OPTIMAL
 
     return VPD_STATUS_UNKNOWN
+
+
+def compute_next_plant_name(
+    base_name: str | None, existing_names: list[str]
+) -> str:
+    """Compute the next sequential plant name such as 'Northern Lights #1' (Issue #40)."""
+    clean_base = (base_name or "").strip() or "Plant"
+    pattern = re.compile(
+        rf"^{re.escape(clean_base)}(?:\s*#?\s*(\d+))?$", flags=re.IGNORECASE
+    )
+    highest = 0
+    for raw in existing_names:
+        candidate = (raw or "").strip()
+        if not candidate:
+            continue
+        match = pattern.match(candidate)
+        if not match:
+            continue
+        num_str = match.group(1)
+        num = int(num_str) if num_str is not None else 1
+        if num > highest:
+            highest = num
+    return f"{clean_base} #{highest + 1}"
