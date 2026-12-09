@@ -174,6 +174,21 @@ export function renderPlantModal(plant, state, haEntities) {
                 <label class="form-label">${isEdit ? "Plant Name *" : "Plant Name (optional - defaults to Strain #N)"}</label>
                 <input class="input" name="name" id="plant-name-input" ${isEdit ? "required" : ""} placeholder="${escapeHtml(autoNameHint)}" value="${escapeHtml(plant?.name || "")}" />
               </div>
+              ${
+                !isEdit
+                  ? `
+                    <div class="form-field">
+                      <label class="form-label">Quantity (Batch Create 1-100)</label>
+                      <input class="input" type="number" min="1" max="100" step="1" name="quantity" id="plant-quantity-input" value="1" />
+                    </div>
+                    <div class="form-field">
+                      <label class="form-label">Starting # (optional, for batches)</label>
+                      <input class="input" type="number" min="1" max="10000" step="1" name="start_index" id="plant-start-index-input" placeholder="Auto" />
+                    </div>
+                    <div class="form-field full" id="plant-batch-preview" style="display:none;padding:9px 12px;border-radius:10px;background:var(--igro-accent-soft);border:1px solid var(--igro-accent);font-size:12px;font-weight:600;"></div>
+                  `
+                  : ""
+              }
               <div class="form-field">
                 <label class="form-label">Plant Type</label>
                 <select class="select" name="plant_type">
@@ -287,7 +302,7 @@ export function renderPlantModal(plant, state, haEntities) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn" data-close-modal="1">Cancel</button>
-            <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Create Plant"}</button>
+            <button type="submit" class="btn btn-primary" id="plant-submit-btn">${isEdit ? "Save Changes" : "Create Plant"}</button>
           </div>
         </form>
       </div>

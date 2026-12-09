@@ -308,7 +308,13 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_create_plant(call: ServiceCall) -> None:
         coordinator = _get_coordinator(hass)
-        await coordinator.db.async_create_plant(dict(call.data))
+        payload = dict(call.data)
+        qty = int(payload.pop("quantity", 1) or 1)
+        start_idx_raw = payload.pop("start_index", None)
+        start_idx = int(start_idx_raw) if start_idx_raw not in (None, "") else None
+        await coordinator.db.async_create_plants_batch(
+            payload, qty, start_index=start_idx
+        )
         await coordinator.async_notify_structure_changed()
 
     async def handle_record_harvest(call: ServiceCall) -> None:
@@ -436,6 +442,12 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 vol.Optional("pot_size"): cv.string,
                 vol.Optional("environment_id"): cv.string,
                 vol.Optional("stage", default="germination"): vol.In(GROW_STAGES),
+                vol.Optional("quantity", default=1): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=100)
+                ),
+                vol.Optional("start_index"): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=10000)
+                ),
                 vol.Optional("notes"): cv.string,
             }
         ),

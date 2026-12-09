@@ -7,7 +7,10 @@ import sqlite3
 
 import pytest
 
-from custom_components.igro.calculations import compute_next_plant_name
+from custom_components.igro.calculations import (
+    compute_batch_plant_names,
+    compute_next_plant_name,
+)
 from custom_components.igro.database import SCHEMA_VERSION, IGroDatabase
 
 
@@ -132,3 +135,68 @@ async def test_catalogue_migration_imports_existing_user_strains_and_breeders(
     assert "Ken Estes" in breeders
     assert "Granddaddy Purple" in strains
     assert strains["Granddaddy Purple"]["expected_flower_days"] == 62
+
+
+@pytest.mark.asyncio
+async def test_batch_plant_creation_sequential_numbering_and_stage_history(
+    tmp_path: Path,
+) -> None:
+    """Batch creation inserts 1..100 plants atomically with sequential names and stage history (Issue #38)."""
+    assert compute_batch_plant_names("Northern Lights", 3) == [
+        "Northern Lights #1",
+        "Northern Lights #2",
+        "Northern Lights #3",
+    ]
+    assert compute_batch_plant_names(
+        "Northern Lights", 2, existing_names=["Northern Lights #1", "Northern Lights #2"]
+    ) == ["Northern Lights #3", "Northern Lights #4"]
+    assert compute_batch_plant_names("Northern Lights", 2, start_index=10) == [
+        "Northern Lights #10",
+        "Northern Lights #11",
+    ]
+
+    db = IGroDatabase(tmp_path / "batch_plants.db")
+    await db.async_initialize()
+    env = await db.async_create_environment({"name": "SOG Tent"})
+
+    # Create 20 Northern Lights plants in one atomic batch with name omitted
+    batch1 = await db.async_create_plants_batch(
+        {
+            "strain": "Northern Lights",
+            "breeder": "Sensi Seeds",
+            "environment_id": env["id"],
+            "medium": "coco",
+            "stage": "vegetative",
+            "expected_flower_days": 56,
+        },
+        quantity=20,
+    )
+    assert len(batch1) == 20
+    assert batch1[0]["name"] == "Northern Lights #1"
+    assert batch1[-1]["name"] == "Northern Lights #20"
+    assert all(p["environment_id"] == env["id"] for p in batch1)
+    assert all(p["stage"] == "vegetative" for p in batch1)
+    assert all(p["medium"] == "coco" for p in batch1)
+
+    # Creating 3 more auto-continues from #21..#23
+    batch2 = await db.async_create_plants_batch(
+        {"strain": "Northern Lights", "environment_id": env["id"]},
+        quantity=3,
+    )
+    assert [p["name"] for p in batch2] == [
+        "Northern Lights #21",
+        "Northern Lights #22",
+        "Northern Lights #23",
+    ]
+
+    # Custom start_index override
+    batch3 = await db.async_create_plants_batch(
+        {"name": "Pheno Hunt", "strain": "OG Kush"},
+        quantity=2,
+        start_index=101,
+    )
+    assert [p["name"] for p in batch3] == ["Pheno Hunt #101", "Pheno Hunt #102"]
+
+    snap = await db.async_get_snapshot()
+    assert len(snap["plants"]) == 25
+    assert len(snap["stage_history"]) == 25

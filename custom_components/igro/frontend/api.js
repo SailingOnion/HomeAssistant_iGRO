@@ -178,21 +178,42 @@ export function formatFileSize(bytes) {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function computeNextPlantName(baseName, existingPlants = []) {
+export function computeBatchPlantNames(
+  baseName,
+  quantity = 1,
+  existingPlants = [],
+  startIndex = null
+) {
+  const qty = Math.max(1, Math.min(100, parseInt(quantity || 1, 10) || 1));
   const cleanBase = String(baseName || "").trim() || "Plant";
-  const escaped = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const rx = new RegExp(`^${escaped}(?:\\s*#?\\s*(\\d+))?$`, "i");
-  let highest = 0;
-  for (const item of existingPlants || []) {
-    const raw = typeof item === "string" ? item : item?.name || "";
-    const trimmed = String(raw).trim();
-    if (!trimmed) continue;
-    const m = rx.exec(trimmed);
-    if (!m) continue;
-    const num = m[1] !== undefined ? parseInt(m[1], 10) : 1;
-    if (Number.isFinite(num) && num > highest) highest = num;
+  let firstNum = 1;
+  const parsedStart = startIndex !== null && startIndex !== "" ? parseInt(startIndex, 10) : NaN;
+  if (Number.isFinite(parsedStart) && parsedStart >= 1) {
+    firstNum = parsedStart;
+  } else {
+    const escaped = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rx = new RegExp(`^${escaped}(?:\\s*#?\\s*(\\d+))?$`, "i");
+    let highest = 0;
+    for (const item of existingPlants || []) {
+      const raw = typeof item === "string" ? item : item?.name || "";
+      const trimmed = String(raw).trim();
+      if (!trimmed) continue;
+      const m = rx.exec(trimmed);
+      if (!m) continue;
+      const num = m[1] !== undefined ? parseInt(m[1], 10) : 1;
+      if (Number.isFinite(num) && num > highest) highest = num;
+    }
+    firstNum = highest + 1;
   }
-  return `${cleanBase} #${highest + 1}`;
+  const names = [];
+  for (let i = 0; i < qty; i += 1) {
+    names.push(`${cleanBase} #${firstNum + i}`);
+  }
+  return names;
+}
+
+export function computeNextPlantName(baseName, existingPlants = []) {
+  return computeBatchPlantNames(baseName, 1, existingPlants)[0];
 }
 
 export function formatTemp(tempC, targetUnit = "°C") {
@@ -381,8 +402,13 @@ export class IGroApi {
     return this.hass.callWS({ type: "igro/expenses/delete", expense_id });
   }
 
-  async createPlant(data) {
-    return this.hass.callWS({ type: "igro/plants/create", data });
+  async createPlant(data, { quantity = 1, start_index = null } = {}) {
+    const payload = { type: "igro/plants/create", data };
+    if (quantity && quantity > 1) payload.quantity = quantity;
+    if (start_index !== null && start_index !== undefined && start_index !== "") {
+      payload.start_index = start_index;
+    }
+    return this.hass.callWS(payload);
   }
 
   async updatePlant(plant_id, data) {
