@@ -11,7 +11,7 @@ import pytest
 
 from custom_components.igro.database import SCHEMA_VERSION, IGroDatabase
 from custom_components.igro.fertigation import (
-    FertigationController,
+    IGroFertigationController,
     build_fertigation_journal_entry,
     compute_auto_trim_dose,
     compute_high_frequency_shot_times,
@@ -486,7 +486,7 @@ async def test_batch_mix_persists_recipe_and_auto_fertigation_logs_nutrients(
     hass = _FakeHass()
     coordinator = _FakeCoordinator()
     await coordinator.async_refresh()
-    controller = FertigationController(hass, coordinator)  # type: ignore[arg-type]
+    controller = IGroFertigationController(hass, coordinator)  # type: ignore[arg-type]
 
     monkeypatch.setattr("custom_components.igro.fertigation.asyncio.sleep", AsyncMock())
 
