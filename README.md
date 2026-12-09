@@ -4,7 +4,7 @@
 
 ---
 
-## ✨ Features (`v1.5.0`)
+## ✨ Features (`v1.6.0`)
 
 ### 🪴 Plant & Lifecycle Tracking
 - Track plants from **Germination → Seedling → Vegetative → Flowering → Drying → Curing → Harvested → Archived**.
@@ -26,7 +26,9 @@
   - **Watering & Feeding Volume (`mL`)** bar chart with total volume and average watering interval.
 - **Environment `📈 History` Modal**: Pulls live Home Assistant recorder history (`24h`, `7d`, `30d`) to chart **Leaf VPD (kPa)**, **Temperature**, and **Relative Humidity** with shaded optimal target bands and time-weighted **`% Time in Optimal VPD`** stats.
 
-### 🌰 Seedbank / Genetics Vault & Clone Lineage Tree
+### 🌰 Seedbank / Genetics Vault, 📚 Strain & Breeder Catalogue & Clone Lineage Tree
+- **Strains & Breeders Catalogue (`🌰 Vault -> 📚 Strains & Breeders`)**: Built-in starter catalogue of popular breeders and classic cultivars (auto-importing any existing strains/breeders on upgrade), fully editable with default plant type, expected flowering days, and lineage.
+- **Catalogue Dropdowns & Auto Plant Naming**: Select strains and breeders from clean dropdowns across Plant, Seed Pack, Pollen, and Pheno-Hunt modals (with inline `+ Add new...` quick-add and automatic breeder/flower-day fill). Leaving **Plant Name** blank when adding a plant automatically names it `<Strain> #<N>` (for example, `Northern Lights #1`, `Northern Lights #2`).
 - **Seedbank Inventory (`🌰 Vault` Tab)**: Catalog purchased or self-bred seed packs with breeder, seed type (`Feminized`, `Regular`, `Autoflower`, `Fast Version`, `CBD`, `Landrace`), filial generation (`F1`-`F4`, `S1`, `BX1`, etc.), expected flowering days, fridge/storage location, lineage summary, and visual stock gauges (`In Stock` / `Low Stock` / `Empty`).
 - **One-Click `🌱 Pop Seeds`**: Decrements pack stock, updates cumulative **Germination Success Rate %**, and automatically spawns linked Plant cards inheriting strain, breeder, lineage, and expected flower days.
 - **Mother Plants & Multi-Generation Cloning**: Flag keeper plants as `👑 Mother Plants`, take **G1 / G2 / ... Clones** in bulk (`🌿 Take Clones`), and track clone rooting status (`Rooting in Dome` / `Rooted` / `Failed`), **Rooting Strike Rate %**, and **Avg Rooting Days**.
@@ -178,7 +180,7 @@ Each **Environment**, **Plant**, and **Reservoir** is dynamically registered as 
 - `igro.set_stage` / `igro.advance_stage` - Move one plant, multiple plants, or an entire tent to a target growth stage (immediate, backdated, or scheduled ahead)
 - `igro.capture_photo` - Capture a snapshot from a Home Assistant camera into the Photo Journal
 - `igro.generate_timelapse` - Compile a plant's or environment's photo journal into an animated GIF, WebP, or MP4 timelapse with optional Day/Stage/Date/VPD overlay
-- `igro.create_plant` - Create a new plant programmatically
+- `igro.create_plant` - Create a new plant programmatically (auto-names `<Strain> #<N>` if `name` is omitted)
 - `igro.record_harvest` - Record wet/dry/trim weights, rating, keeper status, and tasting notes
 - `igro.create_reminder` / `igro.complete_reminder` - Schedule or complete recurring/one-time grow reminders
 - `igro.fertigate_plant` - Trigger a safety-interlocked manual fertigation pulse shot

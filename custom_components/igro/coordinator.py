@@ -961,6 +961,39 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for tl in snapshot.get("timelapses", [])
         ]
 
+        # Enrich Breeders & Strains Catalogue (Issue #40)
+        raw_breeders: list[dict[str, Any]] = snapshot.get("breeders", [])
+        raw_strains: list[dict[str, Any]] = snapshot.get("strains", [])
+        breeder_name_map: dict[str, str] = {b["id"]: b["name"] for b in raw_breeders}
+        strain_count_by_breeder: dict[str, int] = {}
+        for st in raw_strains:
+            bid = st.get("breeder_id")
+            if bid:
+                strain_count_by_breeder[bid] = strain_count_by_breeder.get(bid, 0) + 1
+        plant_count_by_strain: dict[str, int] = {}
+        for p_obj in plants_map.values():
+            s_key = (p_obj.get("strain") or "").strip().lower()
+            if s_key:
+                plant_count_by_strain[s_key] = plant_count_by_strain.get(s_key, 0) + 1
+
+        enriched_breeders = [
+            {
+                **b,
+                "strain_count": strain_count_by_breeder.get(b["id"], 0),
+            }
+            for b in raw_breeders
+        ]
+        enriched_strains = [
+            {
+                **st,
+                "breeder_name": breeder_name_map.get(st.get("breeder_id") or ""),
+                "plant_count": plant_count_by_strain.get(
+                    (st.get("name") or "").strip().lower(), 0
+                ),
+            }
+            for st in raw_strains
+        ]
+
         # Enrich recent_logs & planned_logs with plant & environment names
         recent_logs = [
             {
@@ -1499,6 +1532,8 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "scheduled_stage_changes": scheduled_stage_changes,
             "recent_photos": recent_photos,
             "timelapses": timelapses,
+            "breeders": enriched_breeders,
+            "strains": enriched_strains,
             "nutrient_presets": nutrient_presets,
             "grow_cycles": enriched_cycles,
             "harvests": enriched_harvests,
@@ -1524,6 +1559,8 @@ class IGroCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "total_logs": snapshot["totals"]["logs"],
                 "total_photos": snapshot["totals"]["photos"],
                 "total_timelapses": len(timelapses),
+                "total_breeders": len(enriched_breeders),
+                "total_strains": len(enriched_strains),
                 "total_harvests": len(enriched_harvests),
                 "total_dry_yield_g": total_dry_yield_g,
                 "avg_dry_yield_g": avg_dry_yield_g,

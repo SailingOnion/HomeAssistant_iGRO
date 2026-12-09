@@ -104,6 +104,12 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_list_timelapses,
         ws_generate_timelapse,
         ws_delete_timelapse,
+        ws_create_breeder,
+        ws_update_breeder,
+        ws_delete_breeder,
+        ws_create_strain,
+        ws_update_strain,
+        ws_delete_strain,
         ws_list_presets,
         ws_create_preset,
         ws_update_preset,
@@ -186,6 +192,8 @@ async def ws_get_state(
             "scheduled_stage_changes": data.get("scheduled_stage_changes", []),
             "recent_photos": data.get("recent_photos", []),
             "timelapses": data.get("timelapses", []),
+            "breeders": data.get("breeders", []),
+            "strains": data.get("strains", []),
             "nutrient_presets": data.get("nutrient_presets", []),
             "grow_cycles": data.get("grow_cycles", []),
             "harvests": data.get("harvests", []),
@@ -1538,6 +1546,157 @@ async def ws_delete_timelapse(
         await async_remove_timelapse_file(coordinator.media_dir, filename)
     await coordinator.async_refresh()
     connection.send_result(msg["id"], {"deleted": filename is not None})
+
+
+# ------------------------------------------------------------------
+# Breeders & Strains Catalogue WS commands (Issue #40)
+# ------------------------------------------------------------------
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/breeders/create",
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_create_breeder(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create a breeder in the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    try:
+        created = await coordinator.db.async_create_breeder(msg["data"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"breeder": created})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/breeders/update",
+        vol.Required("breeder_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_update_breeder(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update a breeder in the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_update_breeder(msg["breeder_id"], msg["data"])
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Breeder not found")
+        return
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"breeder": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/breeders/delete",
+        vol.Required("breeder_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_delete_breeder(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a breeder from the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    deleted = await coordinator.db.async_delete_breeder(msg["breeder_id"])
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"deleted": deleted})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/strains/create",
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_create_strain(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create a strain in the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    try:
+        created = await coordinator.db.async_create_strain(msg["data"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"strain": created})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/strains/update",
+        vol.Required("strain_id"): str,
+        vol.Required("data"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_update_strain(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update a strain in the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    updated = await coordinator.db.async_update_strain(msg["strain_id"], msg["data"])
+    if updated is None:
+        connection.send_error(msg["id"], "not_found", "Strain not found")
+        return
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"strain": updated})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/strains/delete",
+        vol.Required("strain_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_delete_strain(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a strain from the genetics catalogue."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "iGro not initialized")
+        return
+    deleted = await coordinator.db.async_delete_strain(msg["strain_id"])
+    await coordinator.async_refresh()
+    connection.send_result(msg["id"], {"deleted": deleted})
 
 
 # ------------------------------------------------------------------

@@ -16,6 +16,7 @@ import {
   REMINDER_ACTION_META,
   SEED_TYPE_META,
   STAGE_META,
+  computeNextPlantName,
   downloadTextFile,
   escapeHtml,
   formatDate,
@@ -28,17 +29,18 @@ import {
   scaleNutrientsForVolume,
   stageBadgeHtml,
   vpdBadgeHtml,
-} from "./api.js?v=1.5.2";
+} from "./api.js?v=1.6.0";
 import {
   computeLeafVpdHistory,
   computeOptimalRangeStats,
   parseHaHistorySeries,
   renderBarChartSvg,
   renderLineChartSvg,
-} from "./charts.js?v=1.5.2";
+} from "./charts.js?v=1.6.0";
 import {
   renderBatchMoveModal,
   renderBatchStageModal,
+  renderBreederModal,
   renderCalibrateChannelModal,
   renderClimateControlModal,
   renderConfirmModal,
@@ -70,10 +72,11 @@ import {
   renderSeedBatchModal,
   renderStageHistoryModal,
   renderStageModal,
+  renderStrainModal,
   renderTakeClonesModal,
   renderTimelapseModal,
-} from "./modals.js?v=1.5.2";
-import { PANEL_STYLES } from "./styles.js?v=1.5.2";
+} from "./modals.js?v=1.6.0";
+import { PANEL_STYLES } from "./styles.js?v=1.6.0";
 
 class IGroPanel extends HTMLElement {
   constructor() {
@@ -110,6 +113,7 @@ class IGroPanel extends HTMLElement {
       vaultSearch: "",
       vaultSeedType: "",
       vaultInStockOnly: false,
+      catalogueSearch: "",
     };
 
     this._state = {
@@ -120,6 +124,8 @@ class IGroPanel extends HTMLElement {
       scheduled_stage_changes: [],
       recent_photos: [],
       timelapses: [],
+      breeders: [],
+      strains: [],
       nutrient_presets: [],
       grow_cycles: [],
       harvests: [],
@@ -552,7 +558,11 @@ class IGroPanel extends HTMLElement {
           this._haEntities
         );
       } else if (this._modal.type === "seed_batch") {
-        modalHtml = renderSeedBatchModal(this._modal.data);
+        modalHtml = renderSeedBatchModal(this._modal.data, this._state);
+      } else if (this._modal.type === "breeder") {
+        modalHtml = renderBreederModal(this._modal.data);
+      } else if (this._modal.type === "strain") {
+        modalHtml = renderStrainModal(this._modal.data, this._state);
       } else if (this._modal.type === "pop_seed") {
         modalHtml = renderPopSeedModal(this._modal.data, this._state);
       } else if (this._modal.type === "take_clones") {
@@ -2660,6 +2670,8 @@ class IGroPanel extends HTMLElement {
     const s = this._state.summary || {};
     const allSeeds = this._state.seed_batches || [];
     const trees = this._state.clone_lineage_trees || [];
+    const allBreeders = this._state.breeders || [];
+    const allStrains = this._state.strains || [];
     const f = this._filters;
 
     const totalSeedsRemaining =
@@ -2772,6 +2784,99 @@ class IGroPanel extends HTMLElement {
               </div>`
         }
       `;
+    } else if (this._vaultSubTab === "catalogue") {
+      const cq = (f.catalogueSearch || "").trim().toLowerCase();
+      const filteredStrains = cq
+        ? allStrains.filter((st) =>
+            `${st.name || ""} ${st.breeder_name || ""} ${st.lineage || ""} ${st.plant_type || ""} ${st.notes || ""}`
+              .toLowerCase()
+              .includes(cq)
+          )
+        : allStrains;
+      const filteredBreeders = cq
+        ? allBreeders.filter((b) =>
+            `${b.name || ""} ${b.website || ""} ${b.notes || ""}`
+              .toLowerCase()
+              .includes(cq)
+          )
+        : allBreeders;
+
+      bodyHtml = `
+        <div class="filter-bar">
+          <input class="input" id="filter-catalogue-search" placeholder="Search strains, breeders, lineage..." value="${escapeHtml(f.catalogueSearch || "")}" style="min-width:240px;" />
+          <div style="display:flex;gap:8px;margin-left:auto;flex-wrap:wrap;">
+            <button class="btn" id="btn-add-breeder">+ Add Breeder</button>
+            <button class="btn btn-primary" id="btn-add-strain">+ Add Strain</button>
+          </div>
+        </div>
+
+        <div class="section-header" style="margin-top:6px;">
+          <h3 class="section-title" style="font-size:15px;">🌿 Strains (${filteredStrains.length})</h3>
+        </div>
+        ${
+          filteredStrains.length
+            ? `<div class="grid-cards">${filteredStrains
+                .map(
+                  (st) => `
+              <div class="card">
+                <div class="card-body">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                    <div>
+                      <h4 class="plant-title" style="margin:0;">🌿 ${escapeHtml(st.name)}</h4>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                        ${st.breeder_name ? `<span class="badge badge-info">🏷 ${escapeHtml(st.breeder_name)}</span>` : ""}
+                        <span class="badge badge-muted">${escapeHtml(formatOptionLabel(st.plant_type || "photoperiod"))}</span>
+                        ${st.expected_flower_days ? `<span class="badge badge-muted">🌸 ~${st.expected_flower_days}d</span>` : ""}
+                        ${st.plant_count ? `<span class="badge badge-ok">🪴 ${st.plant_count} grown</span>` : ""}
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:4px;">
+                      <button class="btn btn-sm" data-edit-strain="${escapeHtml(st.id)}" title="Edit strain">✏️</button>
+                      <button class="btn btn-sm btn-danger" data-delete-strain="${escapeHtml(st.id)}" title="Delete strain">🗑</button>
+                    </div>
+                  </div>
+                  ${st.lineage ? `<div style="font-size:12px;margin-top:8px;color:var(--igro-text-muted);">🧬 ${escapeHtml(st.lineage)}</div>` : ""}
+                  ${st.notes ? `<p class="log-notes">${escapeHtml(st.notes)}</p>` : ""}
+                </div>
+              </div>
+            `
+                )
+                .join("")}</div>`
+            : `<div class="empty-state"><p>No matching strains in your catalogue.</p></div>`
+        }
+
+        <div class="section-header" style="margin-top:20px;">
+          <h3 class="section-title" style="font-size:15px;">🏷 Breeders (${filteredBreeders.length})</h3>
+        </div>
+        ${
+          filteredBreeders.length
+            ? `<div class="grid-cards">${filteredBreeders
+                .map(
+                  (b) => `
+              <div class="card">
+                <div class="card-body">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                    <div>
+                      <h4 class="plant-title" style="margin:0;">🏷 ${escapeHtml(b.name)}</h4>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                        <span class="badge badge-muted">🌿 ${b.strain_count || 0} strain${b.strain_count === 1 ? "" : "s"}</span>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:4px;">
+                      <button class="btn btn-sm" data-edit-breeder="${escapeHtml(b.id)}" title="Edit breeder">✏️</button>
+                      <button class="btn btn-sm btn-danger" data-delete-breeder="${escapeHtml(b.id)}" title="Delete breeder">🗑</button>
+                    </div>
+                  </div>
+                  ${b.website ? `<div style="font-size:12px;margin-top:6px;color:var(--igro-text-muted);word-break:break-all;">🔗 ${escapeHtml(b.website)}</div>` : ""}
+                  ${b.notes ? `<p class="log-notes">${escapeHtml(b.notes)}</p>` : ""}
+                </div>
+              </div>
+            `
+                )
+                .join("")}</div>`
+            : `<div class="empty-state"><p>No matching breeders in your catalogue.</p></div>`
+        }
+      `;
     } else {
       bodyHtml = trees.length
         ? `
@@ -2826,8 +2931,13 @@ class IGroPanel extends HTMLElement {
         <div class="nav-tabs">
           <button class="nav-tab ${this._vaultSubTab === "seedbank" ? "active" : ""}" data-vault-subtab="seedbank">🌰 Seedbank Inventory (${allSeeds.length})</button>
           <button class="nav-tab ${this._vaultSubTab === "lineage" ? "active" : ""}" data-vault-subtab="lineage">🌳 Clone Lineage Tree (${trees.length})</button>
+          <button class="nav-tab ${this._vaultSubTab === "catalogue" ? "active" : ""}" data-vault-subtab="catalogue">📚 Strains &amp; Breeders (${allStrains.length})</button>
         </div>
-        <button class="btn btn-primary" id="btn-add-seed-batch">+ Add Seed Pack</button>
+        ${
+          this._vaultSubTab === "catalogue"
+            ? `<button class="btn btn-primary" id="btn-add-strain-hdr">+ Add Strain</button>`
+            : `<button class="btn btn-primary" id="btn-add-seed-batch">+ Add Seed Pack</button>`
+        }
       </div>
       ${bodyHtml}
     `;
@@ -4341,6 +4451,77 @@ class IGroPanel extends HTMLElement {
     root.getElementById("btn-add-seed-batch")?.addEventListener("click", openNewSeedBatch);
     root.getElementById("btn-empty-seed-batch")?.addEventListener("click", openNewSeedBatch);
 
+    // Catalogue sub-tab actions (Issue #40)
+    const openNewStrain = () => {
+      this._modal = { type: "strain", data: null };
+      this._render();
+    };
+    root.getElementById("btn-add-strain")?.addEventListener("click", openNewStrain);
+    root.getElementById("btn-add-strain-hdr")?.addEventListener("click", openNewStrain);
+    root.getElementById("btn-add-breeder")?.addEventListener("click", () => {
+      this._modal = { type: "breeder", data: null };
+      this._render();
+    });
+    root.getElementById("filter-catalogue-search")?.addEventListener("input", (e) => {
+      this._filters.catalogueSearch = e.target.value;
+      this._render();
+      const inp = this.shadowRoot.getElementById("filter-catalogue-search");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+    root.querySelectorAll("[data-edit-strain]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const st = (this._state.strains || []).find((x) => x.id === el.dataset.editStrain);
+        if (st) {
+          this._modal = { type: "strain", data: st };
+          this._render();
+        }
+      });
+    });
+    root.querySelectorAll("[data-delete-strain]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const st = (this._state.strains || []).find((x) => x.id === el.dataset.deleteStrain);
+        if (!st) return;
+        this._openConfirm({
+          title: "🗑 Delete Strain",
+          message: `Remove "${st.name}" from your Strain Catalogue? Existing plants will keep their strain text.`,
+          confirmLabel: "Delete Strain",
+          onConfirm: async () => {
+            await this._api.deleteStrain(st.id);
+            await this._refreshState();
+            this._showToast(`Deleted "${st.name}"`);
+          },
+        });
+      });
+    });
+    root.querySelectorAll("[data-edit-breeder]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const b = (this._state.breeders || []).find((x) => x.id === el.dataset.editBreeder);
+        if (b) {
+          this._modal = { type: "breeder", data: b };
+          this._render();
+        }
+      });
+    });
+    root.querySelectorAll("[data-delete-breeder]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const b = (this._state.breeders || []).find((x) => x.id === el.dataset.deleteBreeder);
+        if (!b) return;
+        this._openConfirm({
+          title: "🗑 Delete Breeder",
+          message: `Remove "${b.name}" from your Breeder Catalogue? Linked strains will remain intact.`,
+          confirmLabel: "Delete Breeder",
+          onConfirm: async () => {
+            await this._api.deleteBreeder(b.id);
+            await this._refreshState();
+            this._showToast(`Deleted "${b.name}"`);
+          },
+        });
+      });
+    });
+
     root.getElementById("filter-vault-search")?.addEventListener("input", (e) => {
       this._filters.vaultSearch = e.target.value;
       this._render();
@@ -4493,11 +4674,77 @@ class IGroPanel extends HTMLElement {
     const root = this.shadowRoot;
     if (!this._modal) return;
 
+    // Catalogue dropdown helpers: inline "+ Add new..." reveal & strain -> breeder/defaults auto-fill (Issue #40)
+    const resolveCatalogueFields = (data, fields) => {
+      const added = {};
+      for (const f of fields) {
+        const customKey = `${f}_custom`;
+        if (data[f] === "__new__") {
+          const customVal = (data[customKey] || "").trim();
+          data[f] = customVal || null;
+          if (customVal) added[f] = customVal;
+        }
+        delete data[customKey];
+      }
+      return added;
+    };
+
+    root.querySelectorAll("[data-catalogue-select]").forEach((sel) => {
+      const customInp = sel.parentElement?.querySelector("[data-catalogue-custom]");
+      const updatePlantAutoPlaceholder = () => {
+        const nameInp = root.getElementById("plant-name-input");
+        if (!nameInp || this._modal?.data?.id) return;
+        const strainSel = root.querySelector("#plant-form [name='strain']");
+        const strainCustom = root.querySelector("#plant-form [name='strain_custom']");
+        const effStrain =
+          strainSel?.value === "__new__"
+            ? (strainCustom?.value || "").trim()
+            : (strainSel?.value || "").trim();
+        nameInp.placeholder = effStrain
+          ? `Auto: ${computeNextPlantName(effStrain, this._state.plants || [])}`
+          : `Auto: ${computeNextPlantName("Northern Lights", this._state.plants || [])}`;
+      };
+
+      const syncCustomVisibility = () => {
+        const isNew = sel.value === "__new__";
+        if (customInp) {
+          customInp.style.display = isNew ? "" : "none";
+          if (isNew) customInp.focus();
+        }
+        if (sel.dataset.catalogueSelect === "strain" && !isNew && sel.value) {
+          const opt = sel.selectedOptions?.[0];
+          const form = sel.closest("form");
+          if (opt && form) {
+            const linkedBreeder = opt.dataset.breeder || "";
+            const breederSel = form.querySelector("[name='breeder']");
+            if (linkedBreeder && breederSel && breederSel.value !== "__new__") {
+              breederSel.value = linkedBreeder;
+            }
+            if (!this._modal?.data?.id) {
+              const pType = opt.dataset.plantType || "";
+              const pTypeSel = form.querySelector("[name='plant_type']");
+              if (pType && pTypeSel) pTypeSel.value = pType;
+              const fDays = opt.dataset.flowerDays || "";
+              const fDaysInp = form.querySelector("[name='expected_flower_days']");
+              if (fDays && fDaysInp && !fDaysInp.value) fDaysInp.value = fDays;
+            }
+          }
+        }
+        updatePlantAutoPlaceholder();
+      };
+
+      sel.addEventListener("change", syncCustomVisibility);
+      if (customInp) {
+        customInp.addEventListener("input", updatePlantAutoPlaceholder);
+      }
+    });
+
     // Plant form submit
     root.getElementById("plant-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      resolveCatalogueFields(data, ["strain", "breeder"]);
       data.is_mother = fd.get("is_mother") !== null;
       data.auto_snapshot_enabled = fd.get("auto_snapshot_enabled") !== null;
       data.auto_snapshot_only_lights_on = fd.get("auto_snapshot_only_lights_on") !== null;
@@ -4514,13 +4761,17 @@ class IGroPanel extends HTMLElement {
       for (const k of Object.keys(data)) {
         if (data[k] === "") data[k] = null;
       }
+      if (!this._modal.data?.id && !data.name && !data.strain) {
+        this._showToast("Please select a Strain or enter a Plant Name", true);
+        return;
+      }
       try {
         if (this._modal.data?.id) {
           await this._api.updatePlant(this._modal.data.id, data);
           this._showToast("Plant updated");
         } else {
-          await this._api.createPlant(data);
-          this._showToast("Plant added!");
+          const res = await this._api.createPlant(data);
+          this._showToast(`Added ${res?.plant?.name || "plant"}!`);
         }
         this._modal = null;
         await this._refreshState();
@@ -5399,10 +5650,14 @@ class IGroPanel extends HTMLElement {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      const added = resolveCatalogueFields(data, ["donor_strain"]);
       for (const k of Object.keys(data)) {
         if (data[k] === "") data[k] = null;
       }
       try {
+        if (added.donor_strain) {
+          await this._api.createStrain({ name: added.donor_strain });
+        }
         if (this._modal.data?.id) {
           await this._api.updatePollenBatch(this._modal.data.id, data);
           this._showToast("Pollen batch updated!");
@@ -5475,10 +5730,15 @@ class IGroPanel extends HTMLElement {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      const added = resolveCatalogueFields(data, ["strain", "breeder"]);
       for (const k of Object.keys(data)) {
         if (data[k] === "") data[k] = null;
       }
       try {
+        if (added.breeder) await this._api.createBreeder({ name: added.breeder });
+        if (added.strain) {
+          await this._api.createStrain({ name: added.strain, breeder: data.breeder });
+        }
         if (this._modal.data?.id) {
           await this._api.updatePhenoHunt(this._modal.data.id, data);
           this._showToast("Pheno hunt updated!");
@@ -5731,11 +5991,12 @@ class IGroPanel extends HTMLElement {
       }
     });
 
-    // Seedbank Pack create/edit modal (Issue #13)
+    // Seedbank Pack create/edit modal (Issue #13 + #40)
     root.getElementById("seed-batch-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd.entries());
+      const added = resolveCatalogueFields(data, ["name", "breeder"]);
       for (const intF of [
         "pack_size",
         "seed_count",
@@ -5750,13 +6011,76 @@ class IGroPanel extends HTMLElement {
       for (const k of Object.keys(data)) {
         if (data[k] === "") data[k] = null;
       }
+      if (!data.name) {
+        this._showToast("Please select or enter a Strain name", true);
+        return;
+      }
       try {
+        if (added.breeder) await this._api.createBreeder({ name: added.breeder });
+        if (added.name) {
+          await this._api.createStrain({
+            name: added.name,
+            breeder: data.breeder,
+            expected_flower_days: data.expected_flower_days,
+          });
+        }
         if (this._modal.data?.id) {
           await this._api.updateSeedBatch(this._modal.data.id, data);
           this._showToast("Seed pack updated!");
         } else {
           await this._api.createSeedBatch(data);
           this._showToast("Seed pack added to Vault!");
+        }
+        this._modal = null;
+        await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Breeder Catalogue create/edit modal (Issue #40)
+    root.getElementById("breeder-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      for (const k of Object.keys(data)) {
+        if (data[k] === "") data[k] = null;
+      }
+      try {
+        if (this._modal.data?.id) {
+          await this._api.updateBreeder(this._modal.data.id, data);
+          this._showToast("Breeder updated!");
+        } else {
+          await this._api.createBreeder(data);
+          this._showToast("Breeder added to Catalogue!");
+        }
+        this._modal = null;
+        await this._refreshState();
+      } catch (err) {
+        this._showToast(`Error: ${err.message || err}`, true);
+      }
+    });
+
+    // Strain Catalogue create/edit modal (Issue #40)
+    root.getElementById("strain-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      if (data.expected_flower_days !== undefined && data.expected_flower_days !== "") {
+        data.expected_flower_days = parseInt(data.expected_flower_days, 10);
+      } else {
+        data.expected_flower_days = null;
+      }
+      for (const k of Object.keys(data)) {
+        if (data[k] === "") data[k] = null;
+      }
+      try {
+        if (this._modal.data?.id) {
+          await this._api.updateStrain(this._modal.data.id, data);
+          this._showToast("Strain updated!");
+        } else {
+          await this._api.createStrain(data);
+          this._showToast("Strain added to Catalogue!");
         }
         this._modal = null;
         await this._refreshState();

@@ -20,6 +20,7 @@ import uuid
 from .calculations import (
     calculate_seed_maturity_date,
     compute_light_off_time_from_hours,
+    compute_next_plant_name,
     format_hhmm,
     format_photoperiod_label,
     is_timestamp_in_future,
@@ -35,9 +36,11 @@ from .const import (
     LOG_TYPE_STAGE_CHANGE,
     LOG_TYPES,
     STAGE_GERMINATION,
+    STARTER_BREEDERS,
+    STARTER_STRAINS,
 )
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 def utc_now_iso() -> str:
@@ -726,6 +729,31 @@ class IGroDatabase:
 
                 CREATE INDEX IF NOT EXISTS idx_timelapses_created ON timelapses(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_timelapses_plant ON timelapses(plant_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS breeders (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    website TEXT,
+                    notes TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS strains (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    breeder_id TEXT REFERENCES breeders(id) ON DELETE SET NULL,
+                    plant_type TEXT NOT NULL DEFAULT 'photoperiod',
+                    expected_flower_days INTEGER,
+                    lineage TEXT,
+                    notes TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_breeders_name ON breeders(name COLLATE NOCASE);
+                CREATE INDEX IF NOT EXISTS idx_strains_name ON strains(name COLLATE NOCASE);
+                CREATE INDEX IF NOT EXISTS idx_strains_breeder ON strains(breeder_id);
                 """
             )
             # Safe additive migrations for pre-v6 databases
@@ -915,6 +943,69 @@ class IGroDatabase:
                 (str(SCHEMA_VERSION),),
             )
 
+            # Seed starter Breeders & Strains catalogue once and import any existing user entries
+            seeded_row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'catalogue_seeded'"
+            ).fetchone()
+            if not seeded_row:
+                for b_name in STARTER_BREEDERS:
+                    self._ensure_breeder_in_conn(conn, b_name)
+                for s_name, b_name, p_type, f_days, lin in STARTER_STRAINS:
+                    self._ensure_strain_in_conn(
+                        conn,
+                        s_name,
+                        breeder_name=b_name,
+                        plant_type=p_type,
+                        expected_flower_days=f_days,
+                        lineage=lin,
+                    )
+                # Auto-import distinct breeders & strains from existing user data
+                for tbl in ("plants", "seed_batches", "pheno_hunts"):
+                    t_cols = {
+                        r["name"]
+                        for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                    }
+                    if "strain" in t_cols and "breeder" in t_cols:
+                        extra_cols = []
+                        if "plant_type" in t_cols:
+                            extra_cols.append("plant_type")
+                        if "expected_flower_days" in t_cols:
+                            extra_cols.append("expected_flower_days")
+                        sel_cols = ", ".join(["strain", "breeder", *extra_cols])
+                        for row in conn.execute(f"SELECT {sel_cols} FROM {tbl}").fetchall():
+                            b_val = (row["breeder"] or "").strip() if row["breeder"] else ""
+                            s_val = (row["strain"] or "").strip() if row["strain"] else ""
+                            if b_val:
+                                self._ensure_breeder_in_conn(conn, b_val)
+                            if s_val:
+                                self._ensure_strain_in_conn(
+                                    conn,
+                                    s_val,
+                                    breeder_name=b_val or None,
+                                    plant_type=(
+                                        row["plant_type"]
+                                        if "plant_type" in extra_cols and row["plant_type"]
+                                        else "photoperiod"
+                                    ),
+                                    expected_flower_days=(
+                                        row["expected_flower_days"]
+                                        if "expected_flower_days" in extra_cols
+                                        else None
+                                    ),
+                                )
+                pollen_cols = {
+                    r["name"]
+                    for r in conn.execute("PRAGMA table_info(pollen_batches)").fetchall()
+                }
+                if "strain" in pollen_cols:
+                    for row in conn.execute(
+                        "SELECT DISTINCT strain FROM pollen_batches WHERE strain IS NOT NULL AND strain != ''"
+                    ).fetchall():
+                        self._ensure_strain_in_conn(conn, row["strain"])
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('catalogue_seeded', '1')"
+                )
+
     # ------------------------------------------------------------------
     # Full snapshot query (fast single-connection read for coordinator)
     # ------------------------------------------------------------------
@@ -952,6 +1043,18 @@ class IGroDatabase:
                 dict(r)
                 for r in conn.execute(
                     "SELECT * FROM timelapses ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+            ]
+            breeders = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM breeders ORDER BY name COLLATE NOCASE ASC"
+                ).fetchall()
+            ]
+            strains = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM strains ORDER BY name COLLATE NOCASE ASC"
                 ).fetchall()
             ]
             plants = [
@@ -1270,6 +1373,8 @@ class IGroDatabase:
                 "grow_expenses": grow_expenses,
                 "dli_snapshots": dli_snapshots,
                 "timelapses": timelapses,
+                "breeders": breeders,
+                "strains": strains,
                 "totals": {
                     "logs": total_logs,
                     "photos": total_photos,
@@ -1847,61 +1952,86 @@ class IGroDatabase:
         if stage not in GROW_STAGES:
             stage = STAGE_GERMINATION
         stage_started_at = data.get("stage_started_at") or started_at
+        raw_name = (data.get("name") or "").strip()
+        strain_val = (data.get("strain") or "").strip() or None
+        breeder_val = (data.get("breeder") or "").strip() or None
 
-        record = {
-            "id": plant_id,
-            "name": (data.get("name") or "New Plant").strip(),
-            "strain": data.get("strain") or None,
-            "breeder": data.get("breeder") or None,
-            "plant_type": data.get("plant_type") or "photoperiod",
-            "medium": data.get("medium") or "soil",
-            "pot_size": data.get("pot_size") or None,
-            "environment_id": data.get("environment_id") or None,
-            "grow_cycle_id": data.get("grow_cycle_id") or None,
-            "breeding_cross_id": data.get("breeding_cross_id") or None,
-            "seed_batch_id": data.get("seed_batch_id") or None,
-            "mother_plant_id": data.get("mother_plant_id") or None,
-            "is_mother": 1 if data.get("is_mother") else 0,
-            "clone_generation": (
-                int(data["clone_generation"])
-                if data.get("clone_generation") not in (None, "")
-                else None
-            ),
-            "rooting_days": (
-                int(data["rooting_days"])
-                if data.get("rooting_days") not in (None, "")
-                else None
-            ),
-            "clone_rooted": (
-                (1 if data["clone_rooted"] else 0)
-                if data.get("clone_rooted") not in (None, "")
-                else None
-            ),
-            "stage": stage,
-            "started_at": started_at,
-            "stage_started_at": stage_started_at,
-            "soil_moisture_entity_id": data.get("soil_moisture_entity_id") or None,
-            "camera_entity_id": data.get("camera_entity_id") or None,
-            "auto_snapshot_enabled": 1 if data.get("auto_snapshot_enabled") else 0,
-            "auto_snapshot_time": format_hhmm(
-                *parse_hhmm(data.get("auto_snapshot_time"), (12, 0))
-            ),
-            "auto_snapshot_only_lights_on": (
-                1
-                if data.get("auto_snapshot_only_lights_on") is None
-                or data.get("auto_snapshot_only_lights_on")
-                else 0
-            ),
-            "last_auto_snapshot_date": data.get("last_auto_snapshot_date") or None,
-            "cover_photo_id": data.get("cover_photo_id") or None,
-            "expected_flower_days": data.get("expected_flower_days"),
-            "notes": data.get("notes") or None,
-            "created_at": now,
-            "updated_at": now,
-        }
-        cols = ", ".join(record.keys())
-        placeholders = ", ".join(["?"] * len(record))
         with self._connect() as conn:
+            if not raw_name:
+                existing_names = [
+                    r["name"]
+                    for r in conn.execute("SELECT name FROM plants").fetchall()
+                ]
+                raw_name = compute_next_plant_name(strain_val or "Plant", existing_names)
+
+            if breeder_val:
+                self._ensure_breeder_in_conn(conn, breeder_val)
+            if strain_val:
+                self._ensure_strain_in_conn(
+                    conn,
+                    strain_val,
+                    breeder_name=breeder_val,
+                    plant_type=data.get("plant_type") or "photoperiod",
+                    expected_flower_days=(
+                        int(data["expected_flower_days"])
+                        if data.get("expected_flower_days") not in (None, "")
+                        else None
+                    ),
+                )
+
+            record = {
+                "id": plant_id,
+                "name": raw_name,
+                "strain": strain_val,
+                "breeder": breeder_val,
+                "plant_type": data.get("plant_type") or "photoperiod",
+                "medium": data.get("medium") or "soil",
+                "pot_size": data.get("pot_size") or None,
+                "environment_id": data.get("environment_id") or None,
+                "grow_cycle_id": data.get("grow_cycle_id") or None,
+                "breeding_cross_id": data.get("breeding_cross_id") or None,
+                "seed_batch_id": data.get("seed_batch_id") or None,
+                "mother_plant_id": data.get("mother_plant_id") or None,
+                "is_mother": 1 if data.get("is_mother") else 0,
+                "clone_generation": (
+                    int(data["clone_generation"])
+                    if data.get("clone_generation") not in (None, "")
+                    else None
+                ),
+                "rooting_days": (
+                    int(data["rooting_days"])
+                    if data.get("rooting_days") not in (None, "")
+                    else None
+                ),
+                "clone_rooted": (
+                    (1 if data["clone_rooted"] else 0)
+                    if data.get("clone_rooted") not in (None, "")
+                    else None
+                ),
+                "stage": stage,
+                "started_at": started_at,
+                "stage_started_at": stage_started_at,
+                "soil_moisture_entity_id": data.get("soil_moisture_entity_id") or None,
+                "camera_entity_id": data.get("camera_entity_id") or None,
+                "auto_snapshot_enabled": 1 if data.get("auto_snapshot_enabled") else 0,
+                "auto_snapshot_time": format_hhmm(
+                    *parse_hhmm(data.get("auto_snapshot_time"), (12, 0))
+                ),
+                "auto_snapshot_only_lights_on": (
+                    1
+                    if data.get("auto_snapshot_only_lights_on") is None
+                    or data.get("auto_snapshot_only_lights_on")
+                    else 0
+                ),
+                "last_auto_snapshot_date": data.get("last_auto_snapshot_date") or None,
+                "cover_photo_id": data.get("cover_photo_id") or None,
+                "expected_flower_days": data.get("expected_flower_days"),
+                "notes": data.get("notes") or None,
+                "created_at": now,
+                "updated_at": now,
+            }
+            cols = ", ".join(record.keys())
+            placeholders = ", ".join(["?"] * len(record))
             conn.execute(
                 f"INSERT INTO plants ({cols}) VALUES ({placeholders})",
                 list(record.values()),
@@ -2011,6 +2141,26 @@ class IGroDatabase:
                 if nullable_str in updates and updates[nullable_str] == "":
                     updates[nullable_str] = None
             if updates:
+                if updates.get("breeder"):
+                    self._ensure_breeder_in_conn(conn, str(updates["breeder"]))
+                if updates.get("strain"):
+                    self._ensure_strain_in_conn(
+                        conn,
+                        str(updates["strain"]),
+                        breeder_name=(
+                            str(updates.get("breeder") or existing["breeder"])
+                            if (updates.get("breeder") or existing["breeder"])
+                            else None
+                        ),
+                        plant_type=str(
+                            updates.get("plant_type") or existing["plant_type"] or "photoperiod"
+                        ),
+                        expected_flower_days=(
+                            updates.get("expected_flower_days")
+                            if "expected_flower_days" in updates
+                            else existing["expected_flower_days"]
+                        ),
+                    )
                 updates["updated_at"] = utc_now_iso()
                 set_clause = ", ".join(f"{k} = ?" for k in updates)
                 conn.execute(
@@ -5728,3 +5878,342 @@ class IGroDatabase:
             filename = row["filename"]
             conn.execute("DELETE FROM timelapses WHERE id = ?", (timelapse_id,))
             return filename
+
+    # ------------------------------------------------------------------
+    # Breeders & Strains Catalogue CRUD (Issue #40)
+    # ------------------------------------------------------------------
+    def _ensure_breeder_in_conn(
+        self, conn: sqlite3.Connection, name: str
+    ) -> dict[str, Any] | None:
+        clean = (name or "").strip()
+        if not clean:
+            return None
+        row = conn.execute(
+            "SELECT * FROM breeders WHERE name = ? COLLATE NOCASE", (clean,)
+        ).fetchone()
+        if row:
+            return dict(row)
+        now = utc_now_iso()
+        bid = uuid.uuid4().hex[:12]
+        record = {
+            "id": bid,
+            "name": clean,
+            "website": None,
+            "notes": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        conn.execute(
+            """
+            INSERT INTO breeders (id, name, website, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (bid, clean, None, None, now, now),
+        )
+        return record
+
+    def _ensure_strain_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        name: str,
+        *,
+        breeder_name: str | None = None,
+        breeder_id: str | None = None,
+        plant_type: str = "photoperiod",
+        expected_flower_days: int | None = None,
+        lineage: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any] | None:
+        clean = (name or "").strip()
+        if not clean:
+            return None
+        eff_breeder_id = breeder_id
+        if not eff_breeder_id and breeder_name:
+            b_rec = self._ensure_breeder_in_conn(conn, breeder_name)
+            eff_breeder_id = b_rec["id"] if b_rec else None
+
+        row = conn.execute(
+            "SELECT * FROM strains WHERE name = ? COLLATE NOCASE", (clean,)
+        ).fetchone()
+        if row:
+            return dict(row)
+
+        now = utc_now_iso()
+        sid = uuid.uuid4().hex[:12]
+        record = {
+            "id": sid,
+            "name": clean,
+            "breeder_id": eff_breeder_id,
+            "plant_type": (plant_type or "photoperiod").strip() or "photoperiod",
+            "expected_flower_days": (
+                int(expected_flower_days)
+                if expected_flower_days not in (None, "")
+                else None
+            ),
+            "lineage": (lineage or "").strip() or None,
+            "notes": (notes or "").strip() or None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        cols = ", ".join(record.keys())
+        placeholders = ", ".join(["?"] * len(record))
+        conn.execute(
+            f"INSERT INTO strains ({cols}) VALUES ({placeholders})",
+            list(record.values()),
+        )
+        return record
+
+    async def async_list_breeders(self) -> list[dict[str, Any]]:
+        """List all breeders in the catalogue alphabetically."""
+        return await self._run(self._list_breeders_sync)
+
+    def _list_breeders_sync(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM breeders ORDER BY name COLLATE NOCASE ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    async def async_create_breeder(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Create a new breeder (or return existing case-insensitive match)."""
+        return await self._run(self._create_breeder_sync, data)
+
+    def _create_breeder_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        clean = (data.get("name") or "").strip()
+        if not clean:
+            raise ValueError("Breeder name is required")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM breeders WHERE name = ? COLLATE NOCASE", (clean,)
+            ).fetchone()
+            if existing:
+                updates: dict[str, Any] = {}
+                if data.get("website") is not None:
+                    updates["website"] = (data.get("website") or "").strip() or None
+                if data.get("notes") is not None:
+                    updates["notes"] = (data.get("notes") or "").strip() or None
+                if updates:
+                    updates["updated_at"] = now
+                    set_clause = ", ".join(f"{k} = ?" for k in updates)
+                    conn.execute(
+                        f"UPDATE breeders SET {set_clause} WHERE id = ?",
+                        [*updates.values(), existing["id"]],
+                    )
+                    existing = conn.execute(
+                        "SELECT * FROM breeders WHERE id = ?", (existing["id"],)
+                    ).fetchone()
+                return dict(existing)
+
+            bid = data.get("id") or uuid.uuid4().hex[:12]
+            record = {
+                "id": bid,
+                "name": clean,
+                "website": (data.get("website") or "").strip() or None,
+                "notes": (data.get("notes") or "").strip() or None,
+                "created_at": now,
+                "updated_at": now,
+            }
+            cols = ", ".join(record.keys())
+            placeholders = ", ".join(["?"] * len(record))
+            conn.execute(
+                f"INSERT INTO breeders ({cols}) VALUES ({placeholders})",
+                list(record.values()),
+            )
+            return record
+
+    async def async_update_breeder(
+        self, breeder_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update an existing breeder."""
+        return await self._run(self._update_breeder_sync, breeder_id, data)
+
+    def _update_breeder_sync(
+        self, breeder_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        allowed = {"name", "website", "notes"}
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM breeders WHERE id = ?", (breeder_id,)
+            ).fetchone()
+            if not existing:
+                return None
+            updates = {k: v for k, v in data.items() if k in allowed}
+            if "name" in updates:
+                clean_name = (updates["name"] or "").strip()
+                if not clean_name:
+                    updates.pop("name")
+                else:
+                    updates["name"] = clean_name
+            for opt_f in ("website", "notes"):
+                if opt_f in updates:
+                    updates[opt_f] = (updates[opt_f] or "").strip() or None
+            if updates:
+                updates["updated_at"] = utc_now_iso()
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE breeders SET {set_clause} WHERE id = ?",
+                    [*updates.values(), breeder_id],
+                )
+            row = conn.execute(
+                "SELECT * FROM breeders WHERE id = ?", (breeder_id,)
+            ).fetchone()
+            return _row_to_dict(row)
+
+    async def async_delete_breeder(self, breeder_id: str) -> bool:
+        """Delete a breeder (strains remain with breeder_id=NULL)."""
+        return await self._run(self._delete_breeder_sync, breeder_id)
+
+    def _delete_breeder_sync(self, breeder_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM breeders WHERE id = ?", (breeder_id,))
+            return cur.rowcount > 0
+
+    async def async_list_strains(
+        self, breeder_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """List all strains in the catalogue alphabetically."""
+        return await self._run(self._list_strains_sync, breeder_id)
+
+    def _list_strains_sync(self, breeder_id: str | None) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if breeder_id:
+                rows = conn.execute(
+                    "SELECT * FROM strains WHERE breeder_id = ? ORDER BY name COLLATE NOCASE ASC",
+                    (breeder_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM strains ORDER BY name COLLATE NOCASE ASC"
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    async def async_create_strain(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Create a new strain in the catalogue (auto-creating breeder if name given)."""
+        return await self._run(self._create_strain_sync, data)
+
+    def _create_strain_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        clean = (data.get("name") or "").strip()
+        if not clean:
+            raise ValueError("Strain name is required")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            breeder_id = (data.get("breeder_id") or "").strip() or None
+            breeder_name = (data.get("breeder") or "").strip() or None
+            if not breeder_id and breeder_name:
+                b_rec = self._ensure_breeder_in_conn(conn, breeder_name)
+                breeder_id = b_rec["id"] if b_rec else None
+
+            existing = conn.execute(
+                "SELECT * FROM strains WHERE name = ? COLLATE NOCASE", (clean,)
+            ).fetchone()
+            if existing:
+                updates: dict[str, Any] = {}
+                if breeder_id is not None:
+                    updates["breeder_id"] = breeder_id
+                if data.get("plant_type"):
+                    updates["plant_type"] = str(data["plant_type"]).strip()
+                if data.get("expected_flower_days") not in (None, ""):
+                    updates["expected_flower_days"] = int(data["expected_flower_days"])
+                if data.get("lineage") is not None:
+                    updates["lineage"] = (data.get("lineage") or "").strip() or None
+                if data.get("notes") is not None:
+                    updates["notes"] = (data.get("notes") or "").strip() or None
+                if updates:
+                    updates["updated_at"] = now
+                    set_clause = ", ".join(f"{k} = ?" for k in updates)
+                    conn.execute(
+                        f"UPDATE strains SET {set_clause} WHERE id = ?",
+                        [*updates.values(), existing["id"]],
+                    )
+                    existing = conn.execute(
+                        "SELECT * FROM strains WHERE id = ?", (existing["id"],)
+                    ).fetchone()
+                return dict(existing)
+
+            sid = data.get("id") or uuid.uuid4().hex[:12]
+            record = {
+                "id": sid,
+                "name": clean,
+                "breeder_id": breeder_id,
+                "plant_type": (data.get("plant_type") or "photoperiod").strip() or "photoperiod",
+                "expected_flower_days": (
+                    int(data["expected_flower_days"])
+                    if data.get("expected_flower_days") not in (None, "")
+                    else None
+                ),
+                "lineage": (data.get("lineage") or "").strip() or None,
+                "notes": (data.get("notes") or "").strip() or None,
+                "created_at": now,
+                "updated_at": now,
+            }
+            cols = ", ".join(record.keys())
+            placeholders = ", ".join(["?"] * len(record))
+            conn.execute(
+                f"INSERT INTO strains ({cols}) VALUES ({placeholders})",
+                list(record.values()),
+            )
+            return record
+
+    async def async_update_strain(
+        self, strain_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update an existing strain in the catalogue."""
+        return await self._run(self._update_strain_sync, strain_id, data)
+
+    def _update_strain_sync(
+        self, strain_id: str, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "name",
+            "breeder_id",
+            "plant_type",
+            "expected_flower_days",
+            "lineage",
+            "notes",
+        }
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM strains WHERE id = ?", (strain_id,)
+            ).fetchone()
+            if not existing:
+                return None
+            updates = {k: v for k, v in data.items() if k in allowed}
+            if not updates.get("breeder_id") and data.get("breeder"):
+                b_rec = self._ensure_breeder_in_conn(conn, str(data["breeder"]))
+                if b_rec:
+                    updates["breeder_id"] = b_rec["id"]
+            if "name" in updates:
+                clean = (updates["name"] or "").strip()
+                if not clean:
+                    updates.pop("name")
+                else:
+                    updates["name"] = clean
+            if "breeder_id" in updates and updates["breeder_id"] == "":
+                updates["breeder_id"] = None
+            if "expected_flower_days" in updates:
+                v = updates["expected_flower_days"]
+                updates["expected_flower_days"] = int(v) if v not in (None, "") else None
+            for opt_f in ("lineage", "notes"):
+                if opt_f in updates:
+                    updates[opt_f] = (updates[opt_f] or "").strip() or None
+            if updates:
+                updates["updated_at"] = utc_now_iso()
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE strains SET {set_clause} WHERE id = ?",
+                    [*updates.values(), strain_id],
+                )
+            row = conn.execute(
+                "SELECT * FROM strains WHERE id = ?", (strain_id,)
+            ).fetchone()
+            return _row_to_dict(row)
+
+    async def async_delete_strain(self, strain_id: str) -> bool:
+        """Delete a strain from the catalogue."""
+        return await self._run(self._delete_strain_sync, strain_id)
+
+    def _delete_strain_sync(self, strain_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM strains WHERE id = ?", (strain_id,))
+            return cur.rowcount > 0

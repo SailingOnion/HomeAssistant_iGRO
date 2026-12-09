@@ -428,7 +428,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         handle_create_plant,
         schema=vol.Schema(
             {
-                vol.Required("name"): cv.string,
+                vol.Optional("name"): cv.string,
                 vol.Optional("strain"): cv.string,
                 vol.Optional("breeder"): cv.string,
                 vol.Optional("plant_type", default="photoperiod"): cv.string,

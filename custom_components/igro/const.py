@@ -285,3 +285,53 @@ TIMELAPSE_SUBDIR = "timelapses"
 DEFAULT_TIMELAPSE_FPS = 4.0
 DEFAULT_TIMELAPSE_MAX_WIDTH = 720
 AUTO_SNAPSHOT_MODES: list[str] = ["lights_on_offset", "fixed_time"]
+
+# Starter Breeders & Strains Catalogue (Issue #40, seeded once on first init/upgrade)
+STARTER_BREEDERS: list[str] = [
+    "Ace Seeds",
+    "Barney's Farm",
+    "Bodhi Seeds",
+    "Compound Genetics",
+    "DNA Genetics",
+    "Dutch Passion",
+    "Ethos Genetics",
+    "Fast Buds",
+    "Green House Seed Co.",
+    "Homebred / Unknown",
+    "Humboldt Seed Company",
+    "In House Genetics",
+    "Mephisto Genetics",
+    "Night Owl Seeds",
+    "Royal Queen Seeds",
+    "Sensi Seeds",
+    "Serious Seeds",
+    "Sweet Seeds",
+]
+
+STARTER_STRAINS: list[tuple[str, str, str, int, str]] = [
+    # (name, breeder, plant_type, expected_flower_days, lineage)
+    ("AK-47", "Serious Seeds", "photoperiod", 60, "Colombian x Mexican x Thai x Afghani"),
+    ("Amnesia Haze", "Royal Queen Seeds", "photoperiod", 75, "South Asian x Jamaican Landrace"),
+    ("Blue Dream", "Humboldt Seed Company", "photoperiod", 65, "Blueberry x Haze"),
+    ("Blueberry", "Dutch Passion", "photoperiod", 60, "Purple Thai x Thai x Afghani"),
+    ("Blueberry Muffin", "Humboldt Seed Company", "photoperiod", 50, "Blueberry x Purple Panty Dropper"),
+    ("Bubble Gum", "Serious Seeds", "photoperiod", 60, "Indiana Bubblegum"),
+    ("Double Grape", "Mephisto Genetics", "autoflower", 70, "Sour Stomper x Grape Crinkle"),
+    ("Forum Stomper", "Mephisto Genetics", "autoflower", 70, "GSC Forum Cut x Sour Stomper"),
+    ("Gelato #33", "Homebred / Unknown", "photoperiod", 60, "Sunset Sherbet x Thin Mint GSC"),
+    ("Girl Scout Cookies", "Homebred / Unknown", "photoperiod", 63, "OG Kush x Durban Poison"),
+    ("Gorilla Glue #4 (GG4)", "Homebred / Unknown", "photoperiod", 63, "Chem's Sister x Sour Dubb x Chocolate Diesel"),
+    ("Jack Herer", "Sensi Seeds", "photoperiod", 65, "Haze x Northern Lights #5 x Shiva Skunk"),
+    ("Malawi", "Ace Seeds", "photoperiod", 84, "Malawi Sativa Landrace"),
+    ("Mephisto's Wedding", "Mephisto Genetics", "autoflower", 75, "Wedding Cake x Double Grape x Creme de la Chem"),
+    ("Northern Lights", "Sensi Seeds", "photoperiod", 56, "Afghani x Thai"),
+    ("OG Kush", "DNA Genetics", "photoperiod", 63, "Chemdawg x Lemon Thai x Pakistani Kush"),
+    ("Pineapple Express", "Barney's Farm", "photoperiod", 60, "Trainwreck x Hawaiian"),
+    ("Purple Lemonade", "Fast Buds", "autoflower", 65, "Purple x Citrus Cali"),
+    ("Skunk #1", "Sensi Seeds", "photoperiod", 55, "Afghani x Acapulco Gold x Colombian Gold"),
+    ("Sour Diesel", "DNA Genetics", "photoperiod", 70, "Chemdawg 91 x Super Skunk"),
+    ("Super Lemon Haze", "Green House Seed Co.", "photoperiod", 70, "Lemon Skunk x Super Silver Haze"),
+    ("Wedding Cake", "Barney's Farm", "photoperiod", 60, "Triangle Kush x Animal Mints"),
+    ("White Widow", "Green House Seed Co.", "photoperiod", 60, "Brazilian Sativa x South Indian Indica"),
+    ("Zkittlez", "Barney's Farm", "photoperiod", 60, "Grape Ape x Grapefruit"),
+]

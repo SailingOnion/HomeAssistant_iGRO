@@ -118,6 +118,16 @@ test("api.js formatting and nutrient scaling helpers work accurately", async () 
   assert.equal(api.formatFileSize(2048), "2.0 KB");
   assert.equal(api.formatFileSize(2 * 1024 * 1024), "2.00 MB");
 
+  // computeNextPlantName (Issue #40)
+  assert.equal(api.computeNextPlantName("Northern Lights", []), "Northern Lights #1");
+  assert.equal(
+    api.computeNextPlantName("Northern Lights", [
+      { name: "Northern Lights #1" },
+      { name: "Northern Lights #2" },
+    ]),
+    "Northern Lights #3"
+  );
+
   // scaleNutrientsForVolume
   const scaled = api.scaleNutrientsForVolume(
     [

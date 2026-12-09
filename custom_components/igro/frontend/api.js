@@ -178,6 +178,23 @@ export function formatFileSize(bytes) {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export function computeNextPlantName(baseName, existingPlants = []) {
+  const cleanBase = String(baseName || "").trim() || "Plant";
+  const escaped = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rx = new RegExp(`^${escaped}(?:\\s*#?\\s*(\\d+))?$`, "i");
+  let highest = 0;
+  for (const item of existingPlants || []) {
+    const raw = typeof item === "string" ? item : item?.name || "";
+    const trimmed = String(raw).trim();
+    if (!trimmed) continue;
+    const m = rx.exec(trimmed);
+    if (!m) continue;
+    const num = m[1] !== undefined ? parseInt(m[1], 10) : 1;
+    if (Number.isFinite(num) && num > highest) highest = num;
+  }
+  return `${cleanBase} #${highest + 1}`;
+}
+
 export function formatTemp(tempC, targetUnit = "°C") {
   if (tempC === null || tempC === undefined) return "—";
   if (targetUnit && targetUnit.toUpperCase().includes("F")) {
@@ -742,6 +759,30 @@ export class IGroApi {
 
   async deleteTimelapse(timelapse_id) {
     return this.hass.callWS({ type: "igro/timelapses/delete", timelapse_id });
+  }
+
+  async createBreeder(data) {
+    return this.hass.callWS({ type: "igro/breeders/create", data });
+  }
+
+  async updateBreeder(breeder_id, data) {
+    return this.hass.callWS({ type: "igro/breeders/update", breeder_id, data });
+  }
+
+  async deleteBreeder(breeder_id) {
+    return this.hass.callWS({ type: "igro/breeders/delete", breeder_id });
+  }
+
+  async createStrain(data) {
+    return this.hass.callWS({ type: "igro/strains/create", data });
+  }
+
+  async updateStrain(strain_id, data) {
+    return this.hass.callWS({ type: "igro/strains/update", strain_id, data });
+  }
+
+  async deleteStrain(strain_id) {
+    return this.hass.callWS({ type: "igro/strains/delete", strain_id });
   }
 
   async getHaHistory(entity_ids = [], hours = 24) {
